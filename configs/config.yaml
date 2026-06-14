@@ -1,0 +1,55 @@
+# World Model - Base Configuration
+# Override via CLI: python train.py data.image_size=128 model.lr=1e-3
+
+seed: 42
+output_dir: ./outputs
+debug: false
+
+# Shared between data generation and model
+image_size: 64
+num_frames: 10
+patch_size: 8
+
+data:
+  object_area_range: [1, 6]   # [min, max] object area in patch units
+  margin: 8
+
+  # trajectory
+  g: 1.0
+  vx_range: [-3.5, 3.5]
+  start_x_range: [12.0, 52.0]
+  start_y_range: [12.0, 48.0]  # vy computed from y0 in generator
+
+  # content
+  shape_types: ["circle", "square", "triangle"]
+  num_objects_probs: {1: 0.2, 2: 0.3, 3: 0.4, 4: 0.1}  # probability per count
+
+  # colors
+  color_distance_threshold: 0.35
+
+  # dataset
+  num_videos: 10000
+  train_split: 0.8
+
+# dataloader augmentation
+mask_ratio_range: [0.3, 0.7]
+
+model:
+  # action tokens
+  num_action_tokens: 1     # K
+  action_dim: 128           # D
+
+  # encoder (ViT)
+  encoder_dim: 256
+  encoder_depth: 6
+  encoder_heads: 8
+
+  # decoder
+  decoder_dim: 256
+  decoder_depth: 6
+  decoder_heads: 8
+
+  # training
+  batch_size: 64
+  lr: 1e-4
+  weight_decay: 1e-5
