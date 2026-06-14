@@ -1,0 +1,16 @@
+[project]
+name = "worldmodel"
+description = "Action-Conditioned World Model for Visual Content Generation"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = [
+    "torch>=2.5",
+    "torchvision>=0.20",
+    "omegaconf>=2.3",
+    "cairosvg>=2.7",
+    "svgwrite>=1.4",
+    "pillow>=10.0",
+    "matplotlib>=3.8",
+    "numpy>=1.26",
+    "pyyaml>=6.0",
+]
