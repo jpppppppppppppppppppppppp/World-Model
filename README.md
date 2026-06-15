@@ -16,8 +16,20 @@ pip install -e .
 
 ## Usage
 
-Visualize:
+**Visualize samples:**
 
 ```bash
 python scripts/visualize.py [num_videos] [seed]
+```
+
+**Build dataset:**
+
+```bash
+python scripts/build_dataset.py --workers 16
+```
+
+**Check model parameters:**
+
+```bash
+python scripts/train_test.py
 ```
