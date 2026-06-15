@@ -11,21 +11,22 @@ Inspired by [XFactor](https://arxiv.org/abs/2510.13063).
 ```bash
 conda create -n worldmodel python=3.12
 conda activate worldmodel
-pip install -e .
+pip install -e .             # data pipeline
+pip install -e ".[all]"      # + training
 ```
 
 ## Usage
-
-**Visualize samples:**
-
-```bash
-python scripts/visualize.py [num_videos] [seed]
-```
 
 **Build dataset:**
 
 ```bash
 python scripts/build_dataset.py --workers 16
+```
+
+**Visualize samples:**
+
+```bash
+python scripts/visualize.py [num_videos] [seed]
 ```
 
 **Check model parameters:**
