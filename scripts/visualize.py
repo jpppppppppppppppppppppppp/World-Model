@@ -8,8 +8,8 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import matplotlib.animation as animation
-from utils import load_config, MaskGenerator
-from data.generator import VideoGenerator
+from src.utils import load_config, MaskGenerator
+from src.data.generator import VideoGenerator
 
 
 def save_video_gif(video: dict, path: str | Path, mask_gen: MaskGenerator | None = None, fps: int = 3):
