@@ -1,14 +1,16 @@
 """
 Data generator for Action-Conditioned World Model.
 Generates clean videos of 2D shapes moving on parabolic trajectories.
-Masking is applied separately by the dataloader (see utils.masking).
+Output: PNG frames + metadata JSON.
 """
 
+import json
 import math
 import torch
 import numpy as np
 from typing import Tuple, List
 from pathlib import Path
+from PIL import Image
 from omegaconf import DictConfig
 from .svg_renderer import (
     SvgRenderer,
@@ -32,7 +34,7 @@ class VideoGenerator:
         cfg = self.cfg
         d = cfg.data
         lo, hi = d.margin, cfg.image_size - d.margin
-        T = cfg.num_frames - 1
+        T = cfg.data.num_frames - 1
         g = d.g
         half_g_T2 = 0.5 * g * T * T
 
@@ -56,7 +58,7 @@ class VideoGenerator:
 
             vy = np.random.uniform(vy_min, vy_max)
 
-            t = np.arange(cfg.num_frames, dtype=np.float32)
+            t = np.arange(cfg.data.num_frames, dtype=np.float32)
             xs = x0 + vx * t
             ys = y0 + vy * t + 0.5 * g * t**2
 
@@ -68,7 +70,7 @@ class VideoGenerator:
         y0 = np.random.uniform(lo + 4, hi - 4)
         vx = np.random.uniform(-2.0, 2.0)
         vy = 0.0
-        t = np.arange(cfg.num_frames, dtype=np.float32)
+        t = np.arange(cfg.data.num_frames, dtype=np.float32)
         return np.clip(x0 + vx * t, lo, hi), np.clip(
             y0 + vy * t + 0.5 * g * t**2, lo, hi
         )
@@ -155,7 +157,7 @@ class VideoGenerator:
 
         frames = []
 
-        for t in range(cfg.num_frames):
+        for t in range(cfg.data.num_frames):
             render_objs = []
             for obj in objects:
                 render_objs.append(
@@ -169,13 +171,33 @@ class VideoGenerator:
                 )
             frames.append(self.renderer.render_frame(render_objs, bg_color))
 
-        return {
-            "frames": torch.stack(frames),
-            "num_objects": num_objects,
+        meta = {
+            "num_objects": int(num_objects),
             "objects": [
-                {"shape": o["shape"], "trajectory": o["xs"].tolist()} for o in objects
+                {"shape": o["shape"], "xs": o["xs"].tolist(), "ys": o["ys"].tolist()}
+                for o in objects
             ],
         }
+        return {
+            "frames": torch.stack(frames),
+            "meta": meta,
+        }
+
+    def save_video(self, output_dir: str | Path, video_id: int):
+        """Generate a video and save as PNG frames + meta.json."""
+        video = self.generate_video()
+        frames = video["frames"]  # (T, 3, H, W)
+        meta = video["meta"]
+
+        video_dir = Path(output_dir) / f"{video_id:06d}"
+        video_dir.mkdir(parents=True, exist_ok=True)
+
+        for t in range(frames.shape[0]):
+            img = (frames[t].permute(1, 2, 0).numpy() * 255).astype(np.uint8)
+            Image.fromarray(img).save(video_dir / f"frame_{t:02d}.png")
+
+        with open(video_dir / "meta.json", "w") as f:
+            json.dump(meta, f)
 
     def generate_dataset(
         self, num_videos: int | None = None, seed: int = 42

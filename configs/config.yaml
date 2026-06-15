@@ -7,10 +7,11 @@ debug: false
 
 # Shared between data generation and model
 image_size: 64
-num_frames: 10
 patch_size: 8
 
 data:
+  num_frames: 13
+  output_dir: dataset
   object_area_range: [1, 6]   # [min, max] object area in patch units
   margin: 8
 
@@ -28,8 +29,9 @@ data:
   color_distance_threshold: 0.35
 
   # dataset
-  num_videos: 10000
-  train_split: 0.8
+  num_train_videos: 16
+  num_test_videos: 16
+  num_eval_videos: 16
 
 # dataloader augmentation
 mask_ratio_range: [0.3, 0.7]

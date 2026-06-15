@@ -12,3 +12,4 @@ outputs/
 videos/
 .ipynb_checkpoints/
 .DS_Store
+dataset/
