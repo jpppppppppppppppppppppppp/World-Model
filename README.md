@@ -14,20 +14,6 @@ conda activate worldmodel
 pip install -e .
 ```
 
-## Project Structure
-
-```
-worldmodel/
-├── configs/config.yaml    # OmegaConf configuration
-├── utils/
-│   ├── config.py          # Config loading
-│   └── masking.py         # Patch-level mask generation (dataloader)
-├── data/
-│   ├── generator.py       # Video generation (clean frames)
-│   └── svg_renderer.py    # SVG-based shape rendering
-└── scripts/visualize.py   # Generate GIF previews
-```
-
 ## Usage
 
 Visualize:
