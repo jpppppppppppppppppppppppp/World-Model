@@ -3,7 +3,7 @@ from typing import Final, Optional, Callable
 import torch
 from torch import Tensor, nn
 from einops import rearrange
-from .mlp import MLP2
+from .mlp import MLP
 
 
 class _PatchifyBase(nn.Module, ABC):
@@ -104,7 +104,7 @@ class PatchifyMLP(_PatchifyBase):
         embed_dim: int = 768,
     ):
         super().__init__(img_size, patch_size, in_channels, embed_dim)
-        self.proj = MLP2(self.flat_dim, hidden_dim=self.flat_dim * 4, out_dim=embed_dim)
+        self.proj = MLP(self.flat_dim, hidden_dim=self.flat_dim * 4, out_dim=embed_dim)
 
     def forward(self, imgs: Tensor) -> tuple[Tensor, Tensor]:
         *batch_size, _, _, _ = imgs.shape
