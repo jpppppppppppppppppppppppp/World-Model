@@ -87,9 +87,9 @@ def main():
     splits = {
         "train": cfg.data.num_train_videos,
         "test": cfg.data.num_test_videos,
-        "eval": cfg.data.num_eval_videos,
+        "validate": cfg.data.num_validate_videos,
     }
-    seed_offsets = {"train": 0, "test": 654321, "eval": 987654}
+    seed_offsets = {"train": 0, "test": 654321, "validate": 987654}
 
     total = 0
     for name, num in splits.items():
@@ -100,7 +100,7 @@ def main():
             args.seed + seed_offsets[name],
             args.workers,
             output_dir,
-            f"  {name:5s}",
+            f"  {name:8s} ",
         )
     print(f"Done: {total} videos in {output_dir}")
 

@@ -29,9 +29,9 @@ data:
   color_distance_threshold: 0.35
 
   # dataset
-  num_train_videos: 16
-  num_test_videos: 16
-  num_eval_videos: 16
+  num_train_videos: 100000
+  num_test_videos: 10000
+  num_validate_videos: 1000
 
 # dataloader augmentation
 mask_ratio_range: [0.3, 0.7]
