@@ -4,7 +4,9 @@ from pathlib import Path
 from omegaconf import OmegaConf, DictConfig
 
 
-def load_config(config_path: str | Path = "configs/config.yaml", overrides: list[str] | None = None) -> DictConfig:
+def load_config(
+    config_path: str | Path = "configs/config.yaml", overrides: list[str] | None = None
+) -> DictConfig:
     """Load and merge OmegaConf configs. Returns a DictConfig."""
     cfg = OmegaConf.load(config_path)
     if overrides:

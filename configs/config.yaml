@@ -39,13 +39,14 @@ model:
   num_action_tokens: 1     # K
   action_dim: 128           # D
 
+  # pachify
+  embed_dim: 128
+
   # encoder (ViT)
-  encoder_dim: 256
   encoder_depth: 6
   encoder_heads: 8
 
   # decoder
-  decoder_dim: 256
   decoder_depth: 6
   decoder_heads: 8
 

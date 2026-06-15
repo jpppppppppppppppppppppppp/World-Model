@@ -17,13 +17,15 @@ def random_bg_color() -> str:
     """Sample a low-saturation background color (dark or light)."""
     v = random.choice([0.12, 0.18, 0.85, 0.92])
     r, g, b = colorsys.hsv_to_rgb(random.random(), random.uniform(0.02, 0.15), v)
-    return f"#{int(r*255):02x}{int(g*255):02x}{int(b*255):02x}"
+    return f"#{int(r * 255):02x}{int(g * 255):02x}{int(b * 255):02x}"
 
 
 def _hex_to_rgb(hex_str: str) -> tuple[float, float, float]:
-    return (int(hex_str[1:3], 16) / 255.0,
-            int(hex_str[3:5], 16) / 255.0,
-            int(hex_str[5:7], 16) / 255.0)
+    return (
+        int(hex_str[1:3], 16) / 255.0,
+        int(hex_str[3:5], 16) / 255.0,
+        int(hex_str[5:7], 16) / 255.0,
+    )
 
 
 def _rgb_distance(h1: str, h2: str) -> float:
@@ -33,8 +35,12 @@ def _rgb_distance(h1: str, h2: str) -> float:
     return math.sqrt((r1 - r2) ** 2 + (g1 - g2) ** 2 + (b1 - b2) ** 2)
 
 
-def random_fg_color(bg_hex: str, existing: list[str] | None = None,
-                    min_distance: float = 0.35, max_attempts: int = 500) -> str:
+def random_fg_color(
+    bg_hex: str,
+    existing: list[str] | None = None,
+    min_distance: float = 0.35,
+    max_attempts: int = 500,
+) -> str:
     """Sample a foreground color with guaranteed distance from background and existing colors."""
     existing = existing or []
     r, g, b = _hex_to_rgb(bg_hex)
@@ -42,8 +48,10 @@ def random_fg_color(bg_hex: str, existing: list[str] | None = None,
 
     for _ in range(max_attempts):
         fg_v = random.uniform(0.70, 0.95) if bg_v < 0.5 else random.uniform(0.18, 0.40)
-        fr, fg, fb = colorsys.hsv_to_rgb(random.random(), random.uniform(0.5, 1.0), fg_v)
-        fg_hex = f"#{int(fr*255):02x}{int(fg*255):02x}{int(fb*255):02x}"
+        fr, fg, fb = colorsys.hsv_to_rgb(
+            random.random(), random.uniform(0.5, 1.0), fg_v
+        )
+        fg_hex = f"#{int(fr * 255):02x}{int(fg * 255):02x}{int(fb * 255):02x}"
         if _rgb_distance(bg_hex, fg_hex) < min_distance:
             continue
         if any(_rgb_distance(fg_hex, e) < min_distance for e in existing):
@@ -53,7 +61,7 @@ def random_fg_color(bg_hex: str, existing: list[str] | None = None,
     # Fallback
     v = 0.95 if bg_v < 0.5 else 0.2
     fr, fg, fb = colorsys.hsv_to_rgb(random.random(), 1.0, v)
-    return f"#{int(fr*255):02x}{int(fg*255):02x}{int(fb*255):02x}"
+    return f"#{int(fr * 255):02x}{int(fg * 255):02x}{int(fb * 255):02x}"
 
 
 def polygon_area(pts: list[tuple[float, float]]) -> float:
@@ -80,7 +88,7 @@ class SvgRenderer:
             output_width=self.size,
             output_height=self.size,
         )
-        img = Image.open(io.BytesIO(png)).convert('RGB')
+        img = Image.open(io.BytesIO(png)).convert("RGB")
         arr = np.array(img).astype(np.float32) / 255.0
         return torch.from_numpy(arr).permute(2, 0, 1)
 
@@ -96,20 +104,20 @@ class SvgRenderer:
         dwg.add(dwg.rect(insert=(0, 0), size=(self.size, self.size), fill=bg_color))
 
         for obj in objects:
-            fg = obj['fg_color']
-            geom = obj['geom']
+            fg = obj["fg_color"]
+            geom = obj["geom"]
 
-            if obj['shape'] == 'circle':
+            if obj["shape"] == "circle":
                 ell = dwg.ellipse(
-                    center=(obj['cx'], obj['cy']),
-                    r=(geom['rx'], geom['ry']),
+                    center=(obj["cx"], obj["cy"]),
+                    r=(geom["rx"], geom["ry"]),
                     fill=fg,
                 )
-                if geom['angle'] != 0:
-                    ell.rotate(geom['angle'], center=(obj['cx'], obj['cy']))
+                if geom["angle"] != 0:
+                    ell.rotate(geom["angle"], center=(obj["cx"], obj["cy"]))
                 dwg.add(ell)
             else:
-                pts = [(obj['cx'] + p[0], obj['cy'] + p[1]) for p in geom['points']]
+                pts = [(obj["cx"] + p[0], obj["cy"] + p[1]) for p in geom["points"]]
                 dwg.add(dwg.polygon(points=pts, fill=fg))
 
         return self._render_svg_to_tensor(dwg)

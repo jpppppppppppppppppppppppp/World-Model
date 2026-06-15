@@ -1,2 +1,3 @@
-from .generator import VideoGenerator, save_dataset, load_dataset
-from .svg_renderer import SvgRenderer
+from .generator import VideoGenerator
+
+__all__ = ["VideoGenerator"]

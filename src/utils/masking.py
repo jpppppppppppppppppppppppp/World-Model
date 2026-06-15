@@ -29,12 +29,16 @@ class MaskGenerator:
         mask_a = torch.zeros(self.num_patches)
         mask_a[visible_a] = 1.0
         mask_a = mask_a.reshape(1, 1, self.num_h, self.num_w)
-        mask_a = mask_a.repeat_interleave(self.patch_size, dim=2).repeat_interleave(self.patch_size, dim=3)
+        mask_a = mask_a.repeat_interleave(self.patch_size, dim=2).repeat_interleave(
+            self.patch_size, dim=3
+        )
 
         mask_b = torch.zeros(self.num_patches)
         mask_b[visible_b] = 1.0
         mask_b = mask_b.reshape(1, 1, self.num_h, self.num_w)
-        mask_b = mask_b.repeat_interleave(self.patch_size, dim=2).repeat_interleave(self.patch_size, dim=3)
+        mask_b = mask_b.repeat_interleave(self.patch_size, dim=2).repeat_interleave(
+            self.patch_size, dim=3
+        )
 
         return mask_a.squeeze(0).squeeze(0), mask_b.squeeze(0).squeeze(0)
 
