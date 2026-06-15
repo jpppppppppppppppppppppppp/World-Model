@@ -77,7 +77,6 @@ def main():
     parser = argparse.ArgumentParser(description="Build dataset in parallel")
     parser.add_argument("--config", default="configs/config.yaml")
     parser.add_argument("--workers", type=int, default=32)
-    parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
 
     cfg = load_config(args.config)
@@ -97,7 +96,7 @@ def main():
             cfg,
             name,
             num,
-            args.seed + seed_offsets[name],
+            cfg.seed + seed_offsets[name],
             args.workers,
             output_dir,
             f"  {name:8s} ",

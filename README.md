@@ -20,7 +20,7 @@ pip install -e ".[all]"      # + training
 **Build dataset:**
 
 ```bash
-python scripts/build_dataset.py --workers 16
+python scripts/build_dataset.py
 ```
 
 **Visualize samples:**
