@@ -4,6 +4,7 @@ import sys
 import argparse
 from pathlib import Path
 from multiprocessing import Pool, Manager
+from typing import Tuple
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
@@ -14,7 +15,7 @@ from src.utils import load_config
 from src.data.generator import VideoGenerator
 
 
-def _generate_chunk(args: tuple) -> int:
+def _generate_chunk(args: Tuple) -> int:
     chunk_id, start_id, end_id, seed, cfg, output_dir, counter, lock = args
 
     np.random.seed(seed)

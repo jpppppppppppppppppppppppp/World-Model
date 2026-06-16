@@ -1,5 +1,5 @@
 from abc import ABC
-from typing import Final, Optional, Callable
+from typing import Final, Optional, Callable, Tuple
 import torch
 from torch import Tensor, nn
 from einops import rearrange
@@ -18,7 +18,7 @@ class _PatchifyBase(nn.Module, ABC):
 
     def __init__(
         self,
-        img_size: int | tuple[int, int] = 64,
+        img_size: int | Tuple[int, int] = 64,
         patch_size: int = 8,
         in_channels: int = 3,
         embed_dim: int = 768,
@@ -73,7 +73,7 @@ class PatchifyConv2D(_PatchifyBase):
 
     def __init__(
         self,
-        img_size: int | tuple[int, int] = 64,
+        img_size: int | Tuple[int, int] = 64,
         patch_size: int = 8,
         in_channels: int = 3,
         embed_dim: int = 768,
@@ -85,11 +85,11 @@ class PatchifyConv2D(_PatchifyBase):
         )
         self.norm = norm_layer(embed_dim) if norm_layer else nn.Identity()
 
-    def forward(self, imgs: Tensor) -> tuple[Tensor, Tensor]:
+    def forward(self, imgs: Tensor) -> Tuple[Tensor, Tensor]:
         *batch_size, _, _, _ = imgs.shape
         x = self.proj(rearrange(imgs, "... H W C -> ... C H W"))
         x = self.norm(x.flatten(2).transpose(-1, -2))
-        loc = self._loc.expand(*batch_size, self.n_patches, 2)
+        loc = self._loc  # .expand(*batch_size, self.n_patches, 2)
         return x, loc
 
 
@@ -98,7 +98,7 @@ class PatchifyMLP(_PatchifyBase):
 
     def __init__(
         self,
-        img_size: int | tuple[int, int] = 64,
+        img_size: int | Tuple[int, int] = 64,
         patch_size: int = 8,
         in_channels: int = 3,
         embed_dim: int = 768,
@@ -106,7 +106,7 @@ class PatchifyMLP(_PatchifyBase):
         super().__init__(img_size, patch_size, in_channels, embed_dim)
         self.proj = MLP(self.flat_dim, hidden_dim=self.flat_dim * 4, out_dim=embed_dim)
 
-    def forward(self, imgs: Tensor) -> tuple[Tensor, Tensor]:
+    def forward(self, imgs: Tensor) -> Tuple[Tensor, Tensor]:
         *batch_size, _, _, _ = imgs.shape
         x = rearrange(
             imgs,
@@ -118,5 +118,5 @@ class PatchifyMLP(_PatchifyBase):
             C=self.C,
         )
         x = self.proj(x)
-        loc = self._loc.expand(*batch_size, self.n_patches, 2)
+        loc = self._loc  # .expand(*batch_size, self.n_patches, 2)
         return x, loc

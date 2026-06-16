@@ -85,7 +85,7 @@ class VideoGenerator:
 
         shapes = list(d.shape_types)
         bg_color = random_bg_color()
-        fg_colors: list[str] = []
+        fg_colors: List[str] = []
         objects = []
         for _ in range(num_objects):
             st = (

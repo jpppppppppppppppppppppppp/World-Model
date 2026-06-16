@@ -2,6 +2,7 @@
 SVG-based 2D shape renderer. Stateless — renders whatever geometry it receives.
 """
 
+from typing import Tuple, List
 import io
 import math
 import random
@@ -20,7 +21,7 @@ def random_bg_color() -> str:
     return f"#{int(r * 255):02x}{int(g * 255):02x}{int(b * 255):02x}"
 
 
-def _hex_to_rgb(hex_str: str) -> tuple[float, float, float]:
+def _hex_to_rgb(hex_str: str) -> Tuple[float, float, float]:
     return (
         int(hex_str[1:3], 16) / 255.0,
         int(hex_str[3:5], 16) / 255.0,
@@ -37,7 +38,7 @@ def _rgb_distance(h1: str, h2: str) -> float:
 
 def random_fg_color(
     bg_hex: str,
-    existing: list[str] | None = None,
+    existing: List[str] | None = None,
     min_distance: float = 0.35,
     max_attempts: int = 500,
 ) -> str:
@@ -64,7 +65,7 @@ def random_fg_color(
     return f"#{int(fr * 255):02x}{int(fg * 255):02x}{int(fb * 255):02x}"
 
 
-def polygon_area(pts: list[tuple[float, float]]) -> float:
+def polygon_area(pts: List[Tuple[float, float]]) -> float:
     """Shoelace formula."""
     n = len(pts)
     a = 0.0
@@ -92,7 +93,7 @@ class SvgRenderer:
         arr = np.array(img).astype(np.float32) / 255.0
         return torch.from_numpy(arr).permute(2, 0, 1)
 
-    def render_frame(self, objects: list[dict], bg_color: str) -> torch.Tensor:
+    def render_frame(self, objects: List[dict], bg_color: str) -> torch.Tensor:
         """Render all objects onto one frame.
         Each object dict: {shape, cx, cy, fg_color, geom}.
         geom:

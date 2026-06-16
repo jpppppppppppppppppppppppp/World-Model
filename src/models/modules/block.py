@@ -1,4 +1,4 @@
-from typing import Callable, List
+from typing import Callable, List, Tuple
 from torch import nn, Tensor
 
 from .attention import Attention
@@ -104,7 +104,7 @@ class MultiViewBlock(nn.Module):
 
     def process_frame_attn(
         self, x: Tensor, B, S, P, C, frame_idx, pos: Tensor | None = None
-    ) -> tuple[Tensor, int]:
+    ) -> Tuple[Tensor, int]:
         x = x.view(B * S, P, C)
         if pos is not None:
             pos = pos.view(B, S, P, 2).view(B * S, P, 2)
@@ -116,7 +116,7 @@ class MultiViewBlock(nn.Module):
 
     def process_global_attn(
         self, x: Tensor, B, S, P, C, global_idx, pos: Tensor | None = None
-    ) -> tuple[Tensor, int]:
+    ) -> Tuple[Tensor, int]:
         x = x.view(B, S * P, C)
         if pos is not None:
             pos = pos.view(B, S, P, 2).view(B, S * P, 2)
