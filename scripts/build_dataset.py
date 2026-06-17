@@ -1,17 +1,15 @@
-"""Parallel dataset builder — generates train/test/eval splits as PNG frames + metadata JSON."""
-
 import sys
-import argparse
 from pathlib import Path
 from multiprocessing import Pool, Manager
 from typing import Tuple
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+import hydra
 import numpy as np
+from omegaconf import DictConfig
 from tqdm import tqdm
 
-from src.utils import load_config
 from src.data.generator import VideoGenerator
 
 
@@ -34,7 +32,7 @@ def _generate_chunk(args: Tuple) -> int:
 
 
 def build_split(
-    cfg,
+    cfg: DictConfig,
     name: str,
     num_videos: int,
     base_seed: int,
@@ -42,6 +40,8 @@ def build_split(
     output_dir: Path,
     desc: str,
 ):
+    if num_videos == 0:
+        return 0
     split_dir = output_dir / name
     split_dir.mkdir(parents=True, exist_ok=True)
 
@@ -61,8 +61,8 @@ def build_split(
         )
 
     with Pool(processes=workers_) as pool:
+        result = pool.map_async(_generate_chunk, tasks)
         with tqdm(total=num_videos, desc=desc, unit="vid") as pbar:
-            result = pool.map_async(_generate_chunk, tasks)
             last = 0
             while not result.ready():
                 result.wait(timeout=0.1)
@@ -74,16 +74,12 @@ def build_split(
     return sum(result.get())
 
 
-def main():
-    parser = argparse.ArgumentParser(description="Build dataset in parallel")
-    parser.add_argument("--config", default="configs/config.yaml")
-    parser.add_argument("--workers", type=int, default=32)
-    args = parser.parse_args()
-
-    cfg = load_config(args.config)
-    output_dir = Path(cfg.data.get("output_dir", "data/dataset"))
+@hydra.main(config_path="../configs", config_name="config", version_base=None)
+def main(cfg: DictConfig):
+    project_root = Path(__file__).parent.parent
+    output_dir = project_root / cfg.data.get("output_dir", "data/dataset")
     output_dir.mkdir(parents=True, exist_ok=True)
-
+    workers = cfg.workers
     splits = {
         "train": cfg.data.num_train_videos,
         "test": cfg.data.num_test_videos,
@@ -98,7 +94,7 @@ def main():
             name,
             num,
             cfg.seed + seed_offsets[name],
-            args.workers,
+            workers,
             output_dir,
             f"  {name:8s} ",
         )

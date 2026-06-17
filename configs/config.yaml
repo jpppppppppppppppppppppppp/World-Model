@@ -10,6 +10,7 @@ image_size: 64
 patch_size: 8
 
 data:
+  workers: 32
   num_frames: 13
   output_dir: dataset
   object_area_range: [1, 6]   # [min, max] object area in patch units
@@ -37,24 +38,24 @@ data:
 mask_ratio_range: [0.3, 0.7]
 
 model:
-  embed_dim: 128
+  embed_dim: 256
   num_action_tokens: 1
 
   encoder:
     depth: 4
-    heads: 4
+    heads: 8
     mlp_ratio: 4.0
     frame_depth: 1
     global_depth: 1
     aa_order: ["frame", "global"]
 
   decoder:
-    depth: 4
-    heads: 4
+    depth: 6
+    heads: 8
     mlp_ratio: 4.0
     frame_depth: 1
     global_depth: 1
-    aa_order: ["frame", "global"]
+    aa_order: ["global", "frame"]
 
   # training
   batch_size: 64

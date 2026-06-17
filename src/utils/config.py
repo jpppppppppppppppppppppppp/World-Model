@@ -1,18 +1,18 @@
-"""Configuration utilities using OmegaConf."""
-
 from pathlib import Path
-from omegaconf import OmegaConf, DictConfig
+from omegaconf import DictConfig, OmegaConf
+from hydra import initialize_config_dir, compose
 from typing import List
 
 
 def load_config(
-    config_path: str | Path = "configs/config.yaml", overrides: List[str] | None = None
+    config_dir: str = "configs",
+    config_name: str = "config",
+    overrides: List[str] | None = None,
 ) -> DictConfig:
-    """Load and merge OmegaConf configs. Returns a DictConfig."""
-    cfg = OmegaConf.load(config_path)
-    if overrides:
-        cfg = OmegaConf.merge(cfg, OmegaConf.from_dotlist(overrides))
-    OmegaConf.set_struct(cfg, False)
+    """Load Hydra config for scripts not using @hydra.main decorator."""
+    abs_dir = str(Path(config_dir).resolve())
+    with initialize_config_dir(config_dir=abs_dir, version_base=None):
+        cfg = compose(config_name=config_name, overrides=overrides or [])
     return cfg
 
 
