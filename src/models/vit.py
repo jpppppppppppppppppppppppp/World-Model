@@ -4,7 +4,7 @@ from torch import nn, Tensor
 from torch.nn.init import trunc_normal_
 
 from .modules.block import Block, MultiViewBlock
-from .modules.embed import PatchifyConv2D
+from .modules.embed import PatchifyConv2D, PatchifyDummy
 from .modules.mlp import MLP
 
 
@@ -82,8 +82,8 @@ class MultiViewVisionTransformer(nn.Module):
         patchify: nn.Module | None = PatchifyConv2D,
     ):
         super().__init__()
-        if has_patchify:
-            self.patch_embed = patchify(img_size, patch_size, in_channels, embed_dim)
+        patchify = patchify if has_patchify else PatchifyDummy
+        self.patch_embed = patchify(img_size, patch_size, in_channels, embed_dim)
         self.num_patches = self.patch_embed.n_patches
         self.embed_dim = embed_dim
 
@@ -140,8 +140,12 @@ class MultiViewVisionTransformer(nn.Module):
 
     def process_image(self, x: Tensor) -> Tuple[Tensor, Tensor]:
         if x.dim() == 4:
-            x = x.unsqueeze(0)
-        return self.patch_embed(x)
+            x = x.unsqueeze(0)  # (S, H, W, C) → (1, S, H, W, C)
+        # Flatten batch and sequence dims for Conv2d: (B, S, H, W, C) → (B*S, H, W, C)
+        B, S = x.shape[:2]
+        x = x.view(B * S, *x.shape[2:])
+        tokens, loc = self.patch_embed(x)  # (B*S, P, D), (P, 2)
+        return tokens, loc
 
     def process_mask(self, x: Tensor, mask: Tensor) -> Tensor:
         """
@@ -162,6 +166,9 @@ class MultiViewVisionTransformer(nn.Module):
             a = self.action_tokens.expand(B, S - 1, -1, -1)
             ca = torch.cat([c, a], dim=1)
             x = torch.cat([ca, x], dim=2)
+            loc = torch.cat(
+                [torch.zeros(B, S, self.num_action, 2, device=loc.device), loc], dim=2
+            )
 
         for blk in self.blocks:
             x = blk(x, pos=loc)
@@ -178,6 +185,7 @@ class MultiViewVisionTransformer(nn.Module):
 
         B, S, P, D = x.shape
         _, T, _, _ = act.shape
+
         if self.num_action == 0:
             new_frame_tokens = torch.zeros(B, T, P, D, device=x.device, dtype=x.dtype)
         else:
@@ -186,7 +194,10 @@ class MultiViewVisionTransformer(nn.Module):
             new_frame_tokens = new_frame_token.expand(-1, -1, P, -1)  # [B, T, P, D]
 
         x = torch.cat([x, new_frame_tokens], dim=1)  # [B, S+T, P, D]
-        loc = loc.view(1, 1, -1, 2).expand(B, S + T, -1, -1)  # (B, S+T, P, 2)
+        loc = loc.view(1, 1, self.num_patches, 2).expand(B, S, -1, -1)  # (B, S, P, 2)
+        loc = torch.cat(
+            [loc, torch.zeros(B, T, P, 2, device=loc.device)], dim=1
+        )  # (B, S+T, P, 2)
         x = x + self.pos_embed
 
         for blk in self.blocks:

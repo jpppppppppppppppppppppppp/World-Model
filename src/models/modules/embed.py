@@ -68,6 +68,10 @@ class _PatchifyBase(nn.Module, ABC):
         )
 
 
+class PatchifyDummy(_PatchifyBase):
+    pass
+
+
 class PatchifyConv2D(_PatchifyBase):
     """Conv2d-based patch embedding: (B,C,H,W) -> (B,P,D)."""
 

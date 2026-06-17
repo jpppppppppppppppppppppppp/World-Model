@@ -48,7 +48,7 @@ class WorldModel(nn.Module):
             has_patchify=False,
         )
 
-    def train(
+    def forward(
         self,
         images: Tensor,
         source: int,
@@ -71,13 +71,17 @@ class WorldModel(nn.Module):
             pred_b_act_a  — condition_b + action_a  (transfer)
             Each: (B, T, H, W, C)
         """
-        tokens, loc = self.encoder.process_image(images)
+        B, S = images.shape[:2]
+        tokens, loc = self.encoder.process_image(images)  # (B*S, P, D)
+        tokens = tokens.view(B, S, -1, self.embed_dim)  # (B, S, P, D)
 
         enc_a = self.encoder.process_mask(tokens, mask)
         act_a, _, _ = self.encoder.process_token(enc_a, loc)
+        act_a = act_a[:, source:]
 
         enc_b = self.encoder.process_mask(tokens, ~mask)
         act_b, _, _ = self.encoder.process_token(enc_b, loc)
+        act_b = act_b[:, source:]
 
         cond_tokens_a = self.encoder.process_mask(tokens[:, :source, ...], mask)
         cond_tokens_b = self.encoder.process_mask(tokens[:, :source, ...], ~mask)
