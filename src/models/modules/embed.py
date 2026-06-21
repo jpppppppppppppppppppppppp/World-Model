@@ -3,6 +3,7 @@ from typing import Final, Optional, Callable, Tuple
 import torch
 from torch import Tensor, nn
 from einops import rearrange
+from einops.layers.torch import Rearrange
 from .mlp import MLP
 
 
@@ -56,10 +57,19 @@ class _PatchifyBase(nn.Module, ABC):
     def get_loc(self) -> Tensor:
         return self._loc
 
-    def inverse(self, patches: Tensor) -> Tensor:
-        return rearrange(
-            patches,
-            "... (gH gW) (pH pW C) -> ... (gH pH) (gW pW) C",
+    def unpachify(self) -> Rearrange:
+        return Rearrange(
+            "... (gH gW) (pH pW C) -> ... C (gH pH) (gW pW)",
+            gH=self.gH,
+            gW=self.gW,
+            pH=self.pH,
+            pW=self.pW,
+            C=self.C,
+        )
+
+    def pachify(self) -> Rearrange:
+        return Rearrange(
+            "... C (gH pH) (gW pW) -> ... (gH gW) (pH pW C)",
             gH=self.gH,
             gW=self.gW,
             pH=self.pH,
@@ -91,7 +101,7 @@ class PatchifyConv2D(_PatchifyBase):
 
     def forward(self, imgs: Tensor) -> Tuple[Tensor, Tensor]:
         *batch_size, _, _, _ = imgs.shape
-        x = self.proj(rearrange(imgs, "... H W C -> ... C H W"))
+        x = self.proj(imgs)
         x = self.norm(x.flatten(2).transpose(-1, -2))
         loc = self._loc  # .expand(*batch_size, self.n_patches, 2)
         return x, loc
@@ -114,7 +124,7 @@ class PatchifyMLP(_PatchifyBase):
         *batch_size, _, _, _ = imgs.shape
         x = rearrange(
             imgs,
-            "... (gH pH) (gW pW) C -> ... (gH gW) (pH pW C)",
+            "... C (gH pH) (gW pW) -> ... (gH gW) (pH pW C)",
             gH=self.gH,
             gW=self.gW,
             pH=self.pH,

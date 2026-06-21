@@ -13,3 +13,6 @@ videos/
 .ipynb_checkpoints/
 .DS_Store
 dataset/
+.vscode/
+*.txt
+events.*

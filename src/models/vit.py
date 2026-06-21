@@ -3,9 +3,9 @@ import torch
 from torch import nn, Tensor
 from torch.nn.init import trunc_normal_
 
-from .modules.block import Block, MultiViewBlock
-from .modules.embed import PatchifyConv2D, PatchifyDummy
-from .modules.mlp import MLP
+from .modules import Block, MultiViewBlock
+from .modules import PatchifyDummy, PatchifyConv2D
+from .modules import MLP
 
 
 class VisionTransformer(nn.Module):
@@ -79,11 +79,12 @@ class MultiViewVisionTransformer(nn.Module):
         num_action_tokens: int = 1,
         has_out_proj: bool = False,
         has_patchify: bool = True,
-        patchify: nn.Module | None = PatchifyConv2D,
+        Patchify: nn.Module | None = PatchifyConv2D,
     ):
         super().__init__()
-        patchify = patchify if has_patchify else PatchifyDummy
-        self.patch_embed = patchify(img_size, patch_size, in_channels, embed_dim)
+        Patchify = Patchify if has_patchify else PatchifyDummy
+        self.patch_embed = Patchify(img_size, patch_size, in_channels, embed_dim)
+        self.unpachify_t = self.patch_embed.unpachify()
         self.num_patches = self.patch_embed.n_patches
         self.embed_dim = embed_dim
 
@@ -140,7 +141,7 @@ class MultiViewVisionTransformer(nn.Module):
 
     def process_image(self, x: Tensor) -> Tuple[Tensor, Tensor]:
         if x.dim() == 4:
-            x = x.unsqueeze(0)  # (S, H, W, C) → (1, S, H, W, C)
+            x = x.unsqueeze(0)  # (S, C, H, W) → (1, S, C, H, W)
         # Flatten batch and sequence dims for Conv2d: (B, S, H, W, C) → (B*S, H, W, C)
         B, S = x.shape[:2]
         x = x.view(B * S, *x.shape[2:])
@@ -150,9 +151,9 @@ class MultiViewVisionTransformer(nn.Module):
     def process_mask(self, x: Tensor, mask: Tensor) -> Tensor:
         """
         x shape: (B, S, P, D)
-        mask shape: (P)
+        mask shape: (B, P)
         """
-        return torch.where(mask.view(1, 1, -1, 1), x, self.mask_token)
+        return torch.where(mask.view(-1, 1, mask.shape[-1], 1), x, self.mask_token)
 
     def process_token(self, x: Tensor, loc: Tensor) -> Tuple[Tensor, Tensor, Tensor]:
         assert not self.has_out_proj
@@ -175,7 +176,7 @@ class MultiViewVisionTransformer(nn.Module):
 
         x = self.norm(x)
 
-        a_out = x[:, 1:, : self.num_action]
+        a_out = x[:, :, : self.num_action]
         p_out = x[:, :, self.num_action :]
         return a_out, p_out, loc
 
@@ -207,5 +208,5 @@ class MultiViewVisionTransformer(nn.Module):
 
         x_out = x[:, S:]  # [B, T, P, D]
         x_out = self.out_proj(x_out)  # [B, T, P, flat_dim]
-        x_out = self.patch_embed.inverse(x_out)  # [B, T, H, W, C]
+        # x_out = self.unpachify_t(x_out)  # [B, T, C, H, W]
         return x_out

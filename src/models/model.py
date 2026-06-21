@@ -1,49 +1,55 @@
 from omegaconf import DictConfig
 from torch import nn, Tensor
 from .vit import MultiViewVisionTransformer
-from .modules.embed import PatchifyConv2D
+from .modules import PatchifyConv2D
 
 
 class WorldModel(nn.Module):
-    def __init__(self, config: DictConfig):
+    def __init__(
+        self,
+        embed_dim: int,
+        num_action_tokens: int,
+        encoder: DictConfig,
+        decoder: DictConfig,
+    ):
         super().__init__()
-        self.embed_dim = config.model.embed_dim
-        self.num_action = config.model.num_action_tokens
+        self.embed_dim = embed_dim
+        self.num_action = num_action_tokens
 
         self.encoder = MultiViewVisionTransformer(
-            img_size=config.image_size,
-            patch_size=config.patch_size,
-            in_channels=3,
-            embed_dim=config.model.embed_dim,
-            depth=config.model.encoder.depth,
-            num_heads=config.model.encoder.heads,
-            mlp_ratio=config.model.encoder.mlp_ratio,
+            img_size=encoder.image_size,
+            patch_size=encoder.patch_size,
+            in_channels=encoder.in_channels,
+            embed_dim=embed_dim,
+            depth=encoder.depth,
+            num_heads=encoder.heads,
+            mlp_ratio=encoder.mlp_ratio,
             qkv_bias=True,
             proj_bias=True,
             ffn_bias=True,
-            frame_depth=config.model.encoder.frame_depth,
-            global_depth=config.model.encoder.global_depth,
-            aa_order=list(config.model.encoder.aa_order),
-            num_action_tokens=config.model.num_action_tokens,
+            frame_depth=encoder.frame_depth,
+            global_depth=encoder.global_depth,
+            aa_order=list(encoder.aa_order),
+            num_action_tokens=num_action_tokens,
             has_out_proj=False,
             has_patchify=True,
-            patchify=PatchifyConv2D,
+            Patchify=PatchifyConv2D,
         )
 
         self.decoder = MultiViewVisionTransformer(
-            img_size=config.image_size,
-            patch_size=config.patch_size,
-            embed_dim=config.model.embed_dim,
-            depth=config.model.decoder.depth,
-            num_heads=config.model.decoder.heads,
-            mlp_ratio=config.model.decoder.mlp_ratio,
+            img_size=decoder.image_size,
+            patch_size=decoder.patch_size,
+            embed_dim=embed_dim,
+            depth=decoder.depth,
+            num_heads=decoder.heads,
+            mlp_ratio=decoder.mlp_ratio,
             qkv_bias=True,
             proj_bias=True,
             ffn_bias=True,
-            frame_depth=config.model.decoder.frame_depth,
-            global_depth=config.model.decoder.global_depth,
-            aa_order=list(config.model.decoder.aa_order),
-            num_action_tokens=config.model.num_action_tokens,
+            frame_depth=decoder.frame_depth,
+            global_depth=decoder.global_depth,
+            aa_order=list(decoder.aa_order),
+            num_action_tokens=num_action_tokens,
             has_out_proj=True,
             has_patchify=False,
         )
@@ -54,8 +60,6 @@ class WorldModel(nn.Module):
         source: int,
         target: int,
         mask: Tensor,
-        use_recons_loss: bool = True,
-        use_transf_loss: bool = True,
     ) -> dict:
         """
         Encoder sees frames [0, source) masked by ``mask`` / ``~mask``,
@@ -83,8 +87,8 @@ class WorldModel(nn.Module):
         act_b, _, _ = self.encoder.process_token(enc_b, loc)
         act_b = act_b[:, source:]
 
-        cond_tokens_a = self.encoder.process_mask(tokens[:, :source, ...], mask)
-        cond_tokens_b = self.encoder.process_mask(tokens[:, :source, ...], ~mask)
+        cond_tokens_a = self.decoder.process_mask(tokens[:, :source, ...], mask)
+        cond_tokens_b = self.decoder.process_mask(tokens[:, :source, ...], ~mask)
 
         # Reconstruction
         pred_a_act_a = self.decoder.process_token_with_action(cond_tokens_a, loc, act_a)

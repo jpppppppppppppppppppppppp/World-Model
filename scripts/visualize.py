@@ -10,8 +10,9 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import matplotlib.animation as animation
-from src.utils import load_config, MaskGenerator
-from src.data import VideoGenerator
+from src.utils import load_config
+from src.utils.masking import MaskGenerator
+from src.data.generator import VideoGenerator
 
 
 def save_video_gif(
@@ -19,8 +20,8 @@ def save_video_gif(
 ):
     frames = video["frames"]  # (T, 3, H, W)
     T = frames.shape[0]
-    num_obj = video["num_objects"]
-    shapes = [o["shape"] for o in video["objects"]]
+    num_obj = video["meta"]["num_objects"]
+    shapes = [o["shape"] for o in video["meta"]["objects"]]
 
     if mask_gen is not None:
         mask_a, mask_b = mask_gen.generate()
@@ -63,7 +64,7 @@ def save_video_gif(
 
 
 if __name__ == "__main__":
-    cfg = load_config("configs/config.yaml")
+    cfg = load_config()
     n = int(sys.argv[1]) if len(sys.argv) > 1 else 10
     seed = int(sys.argv[2]) if len(sys.argv) > 2 else 42
 

@@ -12,6 +12,9 @@ dependencies = [
     "pillow>=10.0",
     "matplotlib>=3.8",
     "tqdm",
+    "opencv-python>=4.8",
+    "iopath>=0.1",
+    "wcmatch>=8.0",
 ]
 
 [project.optional-dependencies]
@@ -19,4 +22,15 @@ all = [
     "torch>=2.5",
     "torchvision>=0.20",
     "einops>=0.7",
+    "lpips>=0.1",
+    "tensorboard>=2.14",
+    "fvcore>=0.1",
 ]
+
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["*"]

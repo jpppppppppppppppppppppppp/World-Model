@@ -34,7 +34,7 @@ class VideoGenerator:
         cfg = self.cfg
         d = cfg.data
         lo, hi = d.margin, cfg.image_size - d.margin
-        T = cfg.data.num_frames - 1
+        T = cfg.data_generation.num_frames - 1
         g = d.g
         half_g_T2 = 0.5 * g * T * T
 
@@ -58,7 +58,7 @@ class VideoGenerator:
 
             vy = np.random.uniform(vy_min, vy_max)
 
-            t = np.arange(cfg.data.num_frames, dtype=np.float32)
+            t = np.arange(cfg.data_generation.num_frames, dtype=np.float32)
             xs = x0 + vx * t
             ys = y0 + vy * t + 0.5 * g * t**2
 
@@ -70,7 +70,7 @@ class VideoGenerator:
         y0 = np.random.uniform(lo + 4, hi - 4)
         vx = np.random.uniform(-2.0, 2.0)
         vy = 0.0
-        t = np.arange(cfg.data.num_frames, dtype=np.float32)
+        t = np.arange(cfg.data_generation.num_frames, dtype=np.float32)
         return np.clip(x0 + vx * t, lo, hi), np.clip(
             y0 + vy * t + 0.5 * g * t**2, lo, hi
         )
@@ -157,7 +157,7 @@ class VideoGenerator:
 
         frames = []
 
-        for t in range(cfg.data.num_frames):
+        for t in range(cfg.data_generation.num_frames):
             render_objs = []
             for obj in objects:
                 render_objs.append(
@@ -188,23 +188,29 @@ class VideoGenerator:
         video = self.generate_video()
         frames = video["frames"]  # (T, 3, H, W)
         meta = video["meta"]
+        T, C, H, W = frames.shape
 
         video_dir = Path(output_dir) / f"{video_id:06d}"
         video_dir.mkdir(parents=True, exist_ok=True)
 
-        for t in range(frames.shape[0]):
+        frame_list = []
+        for t in range(T):
+            fname = f"frame_{t:02d}.png"
             img = (frames[t].permute(1, 2, 0).numpy() * 255).astype(np.uint8)
-            Image.fromarray(img).save(video_dir / f"frame_{t:02d}.png")
+            Image.fromarray(img).save(video_dir / fname)
+            frame_list.append({"file_path": fname, "w": W, "h": H})
+
+        meta["frames"] = frame_list
 
         with open(video_dir / "meta.json", "w") as f:
-            json.dump(meta, f)
+            json.dump(meta, f, indent=2)
 
     def generate_dataset(
         self, num_videos: int | None = None, seed: int = 42
     ) -> List[dict]:
         import random
 
-        n = num_videos or self.cfg.data.num_videos
+        n = num_videos or self.cfg.data_generation.num_videos
         np.random.seed(seed)
         random.seed(seed)
         videos = []

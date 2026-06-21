@@ -77,13 +77,13 @@ def build_split(
 @hydra.main(config_path="../configs", config_name="config", version_base=None)
 def main(cfg: DictConfig):
     project_root = Path(__file__).parent.parent
-    output_dir = project_root / cfg.data.get("output_dir", "data/dataset")
+    output_dir = project_root / cfg.data_generation.get("output_dir", "data/dataset")
     output_dir.mkdir(parents=True, exist_ok=True)
-    workers = cfg.workers
+    workers = cfg.data_generation.workers
     splits = {
-        "train": cfg.data.num_train_videos,
-        "test": cfg.data.num_test_videos,
-        "validate": cfg.data.num_validate_videos,
+        "train": cfg.data_generation.num_train_videos,
+        "test": cfg.data_generation.num_test_videos,
+        "validate": cfg.data_generation.num_validate_videos,
     }
     seed_offsets = {"train": 0, "test": 654321, "validate": 987654}
 

@@ -19,7 +19,7 @@ def count_params(model):
 if __name__ == "__main__":
     cfg = load_config("configs/config.yaml")
     P = (cfg.image_size // cfg.patch_size) ** 2  # 64 patches
-    S = cfg.data.num_frames  # 13 frames
+    S = cfg.data_generation.num_frames  # 13 frames
     D = cfg.model.embed_dim  # 128
 
     print(
