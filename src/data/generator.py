@@ -190,7 +190,7 @@ class VideoGenerator:
         meta = video["meta"]
         T, C, H, W = frames.shape
 
-        video_dir = Path(output_dir) / f"{video_id:06d}"
+        video_dir = Path(output_dir) / f"{video_id:07d}"
         video_dir.mkdir(parents=True, exist_ok=True)
 
         frame_list = []

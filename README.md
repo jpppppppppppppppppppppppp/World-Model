@@ -34,3 +34,9 @@ python scripts/visualize.py [num_videos] [seed]
 ```bash
 python scripts/train_test.py
 ```
+
+**Train:**
+
+```bash
+torchrun --nproc_per_node=4 src/train/launch.py
+```

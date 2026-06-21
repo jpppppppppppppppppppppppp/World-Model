@@ -4,15 +4,14 @@ seed: 42
 output_dir: ./outputs
 debug: false
 exp_name: exp001
-num_workers: 8
+num_workers: 32
 accum_steps: 1
-max_img_per_gpu: 48
-val_epoch_freq: 10
-
-limit_train_batches: 10
+max_img_per_gpu: 256
+val_epoch_freq: 2
+max_epochs: 20
+limit_train_batches: 1000
 limit_val_batches: 10
 
-# Shared between data generation and model
 image_size: 64
 patch_size: 8
 
@@ -23,23 +22,20 @@ data_generation:
   object_area_range: [1, 6]   # [min, max] object area in patch units
   margin: 8
 
-  # trajectory
   g: 1.0
   vx_range: [-3.5, 3.5]
   start_x_range: [12.0, 52.0]
   start_y_range: [12.0, 48.0]  # vy computed from y0 in generator
 
-  # content
   shape_types: ["circle", "square", "triangle"]
   num_objects_probs: {1: 0.2, 2: 0.3, 3: 0.4, 4: 0.1}  # probability per count
 
-  # colors
   color_distance_threshold: 0.35
 
-  # dataset
-  num_train_videos: 100000
+  num_train_videos: 500000
   num_test_videos: 10000
   num_validate_videos: 1000
+
 
 data:
   train:
@@ -53,7 +49,7 @@ data:
       aspects: [0.99, 1]
       image_size: ${image_size}
       patch_size: ${patch_size}
-      mask_ratio_range: [0.3, 0.7]
+      mask_ratio_range: [0.4, 0.6]
       debug: False
       inside_random: True
       source_min: 2
@@ -64,12 +60,12 @@ data:
         - _target_: data.datasets.synthetic.SyntheticDataset
           split: train
           DIR: /home/jiangyu/code/worldmodel/dataset
-          len_train: 100000
+          len_train: 500000
         - _target_: data.datasets.synthetic.SyntheticDataset
           split: test
           DIR: /home/jiangyu/code/worldmodel/dataset
-          len_train: 100000
-mask_ratio_range: [0.3, 0.7]
+          len_train: 500000
+
 
 model:
   _target_: models.model.WorldModel
@@ -169,9 +165,9 @@ optim:
           schedulers:
             - _target_: fvcore.common.param_scheduler.LinearParamScheduler
               start_value: 1e-8
-              end_value: 5e-5
+              end_value: 1e-5
             - _target_: fvcore.common.param_scheduler.CosineParamScheduler
-              start_value: 5e-5
+              start_value: 1e-5
               end_value: 1e-8
           lengths: [0.05, 0.95]
           interval_scaling: ['rescaled', 'rescaled']
@@ -180,7 +176,6 @@ optim:
           _target_: fvcore.common.param_scheduler.ConstantParamScheduler
           value: 0.05
 
-max_epochs: 100
 
 distributed:
   backend: nccl
@@ -191,15 +186,18 @@ distributed:
   bucket_cap_mb: 25
   broadcast_buffers: True
 
+
 cuda:
     cudnn_deterministic: False
     cudnn_benchmark: False
     allow_tf32: True
 
+
 hydra:
   output_subdir: null
   run:
     dir: .
+
 
 defaults:
   - override hydra/hydra_logging: disabled
