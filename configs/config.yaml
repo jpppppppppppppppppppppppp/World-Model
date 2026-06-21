@@ -18,7 +18,7 @@ patch_size: 8
 
 data_generation:
   workers: 32
-  num_frames: 13
+  num_frames: 17
   output_dir: dataset
   object_area_range: [1, 6]   # [min, max] object area in patch units
   margin: 8

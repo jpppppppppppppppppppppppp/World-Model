@@ -32,7 +32,7 @@ class VideoGenerator:
         self, max_attempts: int = 200
     ) -> Tuple[np.ndarray, np.ndarray]:
         cfg = self.cfg
-        d = cfg.data
+        d = cfg.data_generation
         lo, hi = d.margin, cfg.image_size - d.margin
         T = cfg.data_generation.num_frames - 1
         g = d.g
@@ -77,7 +77,7 @@ class VideoGenerator:
 
     def generate_video(self, shape_type: str | None = None) -> dict:
         cfg = self.cfg
-        d = cfg.data
+        d = cfg.data_generation
         obj_probs = d.num_objects_probs
         counts = list(obj_probs.keys())
         probs = list(obj_probs.values())

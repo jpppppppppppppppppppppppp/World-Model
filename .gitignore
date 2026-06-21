@@ -16,3 +16,4 @@ dataset/
 .vscode/
 *.txt
 events.*
+*.log
