@@ -12,8 +12,8 @@ class ImageLoss(nn.Module):
         l2_weight: float = 0.0,
         lpips_weight: float = 0.0,
         lpips_net: str = "alex",
-        l_recon: bool = True,
-        l_trans: bool = True,
+        l_recon: float = 1.0,
+        l_trans: float = 1.0,
     ):
         super().__init__()
         self.l1_weight = l1_weight
@@ -73,13 +73,15 @@ class ImageLoss(nn.Module):
         losses["loss_trans_a_b"] = torch.tensor(0.0, device=device)
         losses["loss_trans_b_a"] = torch.tensor(0.0, device=device)
         losses["loss_trans"] = torch.tensor(0.0, device=device)
-        if self.l_recon:
+        if self.l_recon > 0.0:
             losses["loss_recon_a_a"] = get_loss(a_act_a, images, masks)
             losses["loss_recon_b_b"] = get_loss(b_act_b, images, ~masks)
             losses["loss_recon"] = losses["loss_recon_a_a"] + losses["loss_recon_b_b"]
-        if self.l_trans:
+        if self.l_trans > 0.0:
             losses["loss_trans_a_b"] = get_loss(a_act_b, images, masks)
             losses["loss_trans_b_a"] = get_loss(b_act_a, images, ~masks)
             losses["loss_trans"] = losses["loss_trans_a_b"] + losses["loss_trans_b_a"]
-        losses["objective"] = losses["loss_recon"] + losses["loss_trans"]
+        losses["objective"] = (
+            self.l_recon * losses["loss_recon"] + self.l_trans * losses["loss_trans"]
+        )
         return losses

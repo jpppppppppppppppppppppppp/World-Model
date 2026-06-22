@@ -53,7 +53,7 @@ data:
       debug: False
       inside_random: True
       source_min: 2
-      target_range: [1, 3]
+      target_range: [1, 2]
     dataset:
       _target_: data.composed_dataset.ComposedDataset
       dataset_configs:
@@ -61,10 +61,29 @@ data:
           split: train
           DIR: /home/jiangyu/code/worldmodel/dataset
           len_train: 500000
+  val:
+    _target_: data.dynamic_dataloader.DynamicTorchDataset
+    num_workers: ${num_workers}
+    max_img_per_gpu: ${max_img_per_gpu}
+    shuffle: True
+    pin_memory: False
+    common_config:
+      img_nums: [3, 8]
+      aspects: [0.99, 1]
+      image_size: ${image_size}
+      patch_size: ${patch_size}
+      mask_ratio_range: [0.4, 0.6]
+      debug: False
+      inside_random: True
+      source_min: 2
+      target_range: [1, 3]
+    dataset:
+      _target_: data.composed_dataset.ComposedDataset
+      dataset_configs:
         - _target_: data.datasets.synthetic.SyntheticDataset
           split: test
           DIR: /home/jiangyu/code/worldmodel/dataset
-          len_train: 500000
+          len_train: 10000
 
 
 model:
@@ -79,9 +98,9 @@ model:
     depth: 4
     heads: 8
     mlp_ratio: 4.0
-    frame_depth: 1
+    frame_depth: 2
     global_depth: 1
-    aa_order: ["frame", "global"]
+    aa_order: ["frame", "global", "frame"]
 
   decoder:
     image_size: ${image_size}
@@ -90,8 +109,8 @@ model:
     heads: 8
     mlp_ratio: 4.0
     frame_depth: 1
-    global_depth: 1
-    aa_order: ["global", "frame"]
+    global_depth: 2
+    aa_order: ["global", "frame", "global"]
 
 
 loss:
@@ -100,12 +119,12 @@ loss:
   l2_weight: 1.0
   lpips_weight: 0.0
   lpips_net: "alex" # ["alex", "vgg", "squeeze"]
-  l_recon: True
-  l_trans: True
+  l_recon: 1.0
+  l_trans: 1.0
 
 
 logging:
-  log_dir: logs_test
+  log_dir: logs_aa
   log_visuals: False
   log_freq: 1
   log_level_primary: DEBUG
@@ -153,10 +172,10 @@ optim:
     _target_: train_utils.gradient_clip.GradientClipper
     configs:
       - module_name: ["encoder"]
-        max_norm: 1.0   # feel free to reduce this if you see instabilities
+        max_norm: 0.5   # feel free to reduce this if you see instabilities
         norm_type: 2
       - module_name: ["decoder"]
-        max_norm: 1.0   # feel free to reduce this if you see instabilities
+        max_norm: 0.5   # feel free to reduce this if you see instabilities
         norm_type: 2
   options:
     lr:
