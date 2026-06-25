@@ -10,7 +10,7 @@ class MLP(nn.Module):
 
         self.fc1 = nn.Linear(self.dim, self.hidden_dim, bias=bias1)
         self.fc2 = nn.Linear(self.hidden_dim, self.out_dim, bias=bias2)
-        self.act = nn.GELU(approximate="tanh")
+        self.act = nn.GELU()
 
     def forward(self, x: Tensor) -> Tensor:
         assert x.size(-1) == self.dim

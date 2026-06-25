@@ -83,9 +83,8 @@ def main(cfg: DictConfig):
     splits = {
         "train": cfg.data_generation.num_train_videos,
         "test": cfg.data_generation.num_test_videos,
-        "validate": cfg.data_generation.num_validate_videos,
     }
-    seed_offsets = {"train": 0, "test": 654321, "validate": 987654}
+    seed_offsets = {"train": 0, "test": 654321}
 
     total = 0
     for name, num in splits.items():

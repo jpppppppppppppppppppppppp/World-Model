@@ -48,7 +48,7 @@ class SyntheticDataset(BaseDataset):
         category = sorted(os.listdir(DIR))
 
         if self.debug:
-            category = [category[0]]
+            category = category[:100]
 
         if split == "train":
             self.len_train = len_train

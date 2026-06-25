@@ -17,3 +17,7 @@ dataset/
 *.txt
 events.*
 *.log
+debug/
+*logs*
+*checkpoint*
+*cache*

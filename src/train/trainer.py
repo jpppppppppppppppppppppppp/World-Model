@@ -26,7 +26,6 @@ import torch.nn as nn
 import torchvision
 from hydra.utils import instantiate
 from iopath.common.file_io import g_pathmgr
-from einops import rearrange
 
 from train.train_utils.checkpoint import DDPCheckpointSaver
 from train.train_utils.distributed import get_machine_local_and_dist_rank
@@ -736,16 +735,16 @@ class Trainer:
         return batch
 
     def _process_batch(self, batch: Mapping):
-        H, W = batch["images"].shape[-2:]
-        batch["images_patchify"] = rearrange(
-            batch["images"],
-            "... C (gH pH) (gW pW) -> ... (gH gW) (pH pW C)",
-            gH=H // self.patch_size,
-            gW=W // self.patch_size,
-            pH=self.patch_size,
-            pW=self.patch_size,
-            C=3,
-        )
+        # H, W = batch["images"].shape[-2:]
+        # batch["images_patchify"] = rearrange(
+        #     batch["images"],
+        #     "... C (gH pH) (gW pW) -> ... (gH gW) (pH pW C)",
+        #     gH=H // self.patch_size,
+        #     gW=W // self.patch_size,
+        #     pH=self.patch_size,
+        #     pW=self.patch_size,
+        #     C=3,
+        # )
         return batch
 
     def _step(self, batch, model: nn.Module, phase: str, loss_meters: dict):

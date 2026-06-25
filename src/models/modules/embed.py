@@ -36,14 +36,11 @@ class _PatchifyBase(nn.Module, ABC):
         self.pH, self.pW = patch_size, patch_size
         self.C, self.D = in_channels, embed_dim
 
-        loc = torch.stack(
-            torch.meshgrid(
-                torch.arange(self.gH, dtype=torch.float32),
-                torch.arange(self.gW, dtype=torch.float32),
-                indexing="ij",
-            ),
-            dim=-1,
-        ).reshape(-1, 2)
+        loc = torch.cartesian_prod(
+            torch.arange(self.gH),
+            torch.arange(self.gW),
+        ).view(-1, 2)
+
         self.register_buffer("_loc", loc, persistent=False)
 
     @property

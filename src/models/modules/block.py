@@ -3,6 +3,7 @@ from torch import nn, Tensor
 
 from .attention import Attention
 from .mlp import MLP
+from .norm import LayerScale
 
 
 class Block(nn.Module):
@@ -14,25 +15,32 @@ class Block(nn.Module):
         qkv_bias: bool = True,
         proj_bias: bool = True,
         ffn_bias: bool = True,
+        init_values=None,
         norm_layer: Callable[..., nn.Module] = nn.LayerNorm,
         attn_class: Callable[..., nn.Module] = Attention,
+        rope=None,
     ) -> None:
         super().__init__()
 
         self.norm1 = norm_layer(dim)
         self.attn = attn_class(
-            dim, num_heads=num_heads, qkv_bias=qkv_bias, proj_bias=proj_bias
+            dim, num_heads=num_heads, qkv_bias=qkv_bias, proj_bias=proj_bias, rope=rope
         )
-
+        self.ls1 = (
+            LayerScale(dim, init_values=init_values) if init_values else nn.Identity()
+        )
         self.norm2 = norm_layer(dim)
         hidden_dim = int(dim * mlp_ratio)
         self.mlp = MLP(
             dim, hidden_dim=hidden_dim, out_dim=dim, bias1=ffn_bias, bias2=ffn_bias
         )
+        self.ls2 = (
+            LayerScale(dim, init_values=init_values) if init_values else nn.Identity()
+        )
 
     def forward(self, x: Tensor, pos: Tensor | None = None) -> Tensor:
-        x = x + self.attn(self.norm1(x), pos=pos)
-        x = x + self.mlp(self.norm2(x))
+        x = x + self.ls1(self.attn(self.norm1(x), pos=pos))
+        x = x + self.ls2(self.mlp(self.norm2(x)))
         return x
 
 
@@ -45,11 +53,13 @@ class MultiViewBlock(nn.Module):
         qkv_bias: bool = True,
         proj_bias: bool = True,
         ffn_bias: bool = True,
+        init_values=None,
         norm_layer: Callable[..., nn.Module] = nn.LayerNorm,
         attn_class: Callable[..., nn.Module] = Attention,
         frame_depth: int = 1,
         global_depth: int = 1,
         aa_order: List[str] = ["frame", "global"],
+        rope=None,
     ) -> None:
         super().__init__()
         self.frame_depth = frame_depth
@@ -66,8 +76,10 @@ class MultiViewBlock(nn.Module):
                     qkv_bias,
                     proj_bias,
                     ffn_bias,
+                    init_values,
                     norm_layer,
                     attn_class,
+                    rope,
                 )
                 for _ in range(frame_depth)
             ]
@@ -81,8 +93,10 @@ class MultiViewBlock(nn.Module):
                     qkv_bias,
                     proj_bias,
                     ffn_bias,
+                    init_values,
                     norm_layer,
                     attn_class,
+                    rope,
                 )
                 for _ in range(global_depth)
             ]

@@ -52,6 +52,9 @@ class WorldModel(nn.Module):
             num_action_tokens=num_action_tokens,
             has_out_proj=True,
             has_patchify=False,
+            use_dpt=decoder.use_dpt,
+            use_scratch=decoder.use_scratch,
+            intermediate_layer_idx=decoder.intermediate_layer_idx,
         )
 
     def forward(
