@@ -132,6 +132,10 @@ class VideoGenerator:
                         a = 2 * math.pi * i / n_verts
                         rr = np.random.uniform(0.5, 0.8)
                         base_pts.append((rr * math.cos(a), rr * math.sin(a)))
+                # Center points at origin so centroid aligns with trajectory
+                cx_m = sum(p[0] for p in base_pts) / n_verts
+                cy_m = sum(p[1] for p in base_pts) / n_verts
+                base_pts = [(x - cx_m, y - cy_m) for x, y in base_pts]
                 base_area = polygon_area(base_pts)
                 scale = math.sqrt(target_area / base_area)
                 geom = {
@@ -182,6 +186,119 @@ class VideoGenerator:
             "frames": torch.stack(frames),
             "meta": meta,
         }
+
+    def generate_video_variants(self, num_variants: int = 3) -> list[dict]:
+        """Generate multiple videos sharing the SAME trajectories but with different
+        visual appearances (shapes, colors, sizes, geometries). Useful for testing
+        action transfer — motion is identical, appearance differs.
+        """
+        cfg = self.cfg
+        d = cfg.data_generation
+        obj_probs = d.num_objects_probs
+        counts, probs = list(obj_probs.keys()), list(obj_probs.values())
+        num_objects = np.random.choice(counts, p=probs)
+        shapes = list(d.shape_types)
+
+        # Step 1: generate trajectories once
+        trajs = [self._random_trajectory() for _ in range(num_objects)]
+
+        # Step 2: generate N visual variants on the same trajectories
+        videos = []
+        for _ in range(num_variants):
+            bg_color = random_bg_color()
+            fg_colors = []
+            objects = []
+            for (xs, ys), st in zip(trajs, [None] * num_objects):
+                st = st or shapes[np.random.randint(len(shapes))]
+                tg_area = (
+                    np.random.uniform(*d.object_area_range) * self.patch_pixel_area
+                )
+                fg = random_fg_color(
+                    bg_color,
+                    existing=fg_colors,
+                    min_distance=d.color_distance_threshold,
+                )
+                fg_colors.append(fg)
+                geom = self._make_geom(st, tg_area)
+                objects.append(
+                    {"shape": st, "xs": xs, "ys": ys, "fg_color": fg, "geom": geom}
+                )
+
+            frames = self._render_frames(
+                objects, bg_color, cfg.data_generation.num_frames
+            )
+            videos.append(
+                {
+                    "frames": torch.stack(frames),
+                    "meta": {
+                        "num_objects": int(num_objects),
+                        "objects": [
+                            {
+                                "shape": o["shape"],
+                                "xs": o["xs"].tolist(),
+                                "ys": o["ys"].tolist(),
+                            }
+                            for o in objects
+                        ],
+                    },
+                }
+            )
+        return videos
+
+    def _make_geom(self, shape_type: str, target_area: float) -> dict:
+        if shape_type == "circle":
+            ratio = np.random.uniform(0.2, 0.5)
+            scale = math.sqrt(target_area / (math.pi * ratio))
+            return {
+                "rx": scale,
+                "ry": ratio * scale,
+                "angle": np.random.uniform(0, 360),
+            }
+        n_verts = 4 if shape_type == "square" else 3
+        min_gap = 0.6 if n_verts == 3 else 0.35
+        base_pts = []
+        for _ in range(50):
+            angles = sorted(np.random.uniform(0, 2 * math.pi, n_verts))
+            gaps = [angles[i + 1] - angles[i] for i in range(n_verts - 1)]
+            gaps.append(angles[0] + 2 * math.pi - angles[-1])
+            if min(gaps) >= min_gap:
+                for a in angles:
+                    rr = np.random.uniform(0.5, 1.0)
+                    base_pts.append((rr * math.cos(a), rr * math.sin(a)))
+                break
+        if not base_pts:
+            for i in range(n_verts):
+                a = 2 * math.pi * i / n_verts
+                base_pts.append(
+                    (
+                        np.random.uniform(0.5, 0.8) * math.cos(a),
+                        np.random.uniform(0.5, 0.8) * math.sin(a),
+                    )
+                )
+        # Center at origin so centroid = trajectory position
+        cx_m = sum(p[0] for p in base_pts) / n_verts
+        cy_m = sum(p[1] for p in base_pts) / n_verts
+        base_pts = [(x - cx_m, y - cy_m) for x, y in base_pts]
+        scale = math.sqrt(target_area / polygon_area(base_pts))
+        return {"points": [(x * scale, y * scale) for x, y in base_pts]}
+
+    def _render_frames(
+        self, objects: list[dict], bg_color: str, num_frames: int
+    ) -> list[torch.Tensor]:
+        frames = []
+        for t in range(num_frames):
+            render_objs = [
+                {
+                    "shape": o["shape"],
+                    "cx": float(o["xs"][t]),
+                    "cy": float(o["ys"][t]),
+                    "fg_color": o["fg_color"],
+                    "geom": o["geom"],
+                }
+                for o in objects
+            ]
+            frames.append(self.renderer.render_frame(render_objs, bg_color))
+        return frames
 
     def save_video(self, output_dir: str | Path, video_id: int):
         """Generate a video and save as PNG frames + meta.json."""

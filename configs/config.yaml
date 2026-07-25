@@ -35,7 +35,8 @@ data_generation:
 
   num_train_videos: 100000
   num_test_videos: 10000
-  num_validate_videos: 1000
+  num_validate_trajectories: 1000
+  num_validate_variants: 10    # visual variants per trajectory
 
 
 data:

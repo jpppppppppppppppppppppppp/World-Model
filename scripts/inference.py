@@ -33,9 +33,9 @@ def load_video(video_dir: str, offset: int = 0, stride: int = 1, max_frames: int
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--video", default="dataset/validate/0000002")
+    parser.add_argument("--video", default="dataset_multi/test/0000002/variant_00")
     parser.add_argument(
-        "--ckpt", default="logs_w_dpt_large_0.02_std/exp001/ckpts/checkpoint.pt"
+        "--ckpt", default="logs_wo_dpt_large_0.02_std/exp001/ckpts/checkpoint.pt"
     )
     parser.add_argument("--offset", type=int, default=0)
     parser.add_argument("--stride", type=int, default=3)
@@ -43,7 +43,7 @@ def main():
     parser.add_argument("--out", default="debug")
     args = parser.parse_args()
 
-    cfg = load_config(config_dir="logs_w_dpt_large_0.02_std", config_name="config")
+    cfg = load_config(config_dir="logs_wo_dpt_large_0.02_std", config_name="config")
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
     # Build model

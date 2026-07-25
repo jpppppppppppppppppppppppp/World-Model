@@ -12,12 +12,12 @@ outputs/
 videos/
 .ipynb_checkpoints/
 .DS_Store
-dataset/
+dataset*/
 .vscode/
 *.txt
 events.*
 *.log
-debug/
+debug*
 *logs*
 *checkpoint*
 *cache*
