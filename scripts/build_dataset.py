@@ -147,24 +147,26 @@ def build_validate_split(
 @hydra.main(config_path="../configs", config_name="config", version_base=None)
 def main(cfg: DictConfig):
     project_root = Path(__file__).parent.parent
-    output_dir = project_root / cfg.data_generation.get("output_dir", "dataset_multi")
+    output_dir = project_root / cfg.data_generation.get("output_dir", "dataset")
     output_dir.mkdir(parents=True, exist_ok=True)
+    multi_output_dir = project_root / cfg.data_generation.get("multi_output_dir", "dataset_multi")
+    multi_output_dir.mkdir(parents=True, exist_ok=True)
     workers = cfg.data_generation.workers
     d = cfg.data_generation
 
     total = 0
     # train / test: one video per trajectory
     for name in ["train", "test"]:
-        # total += build_validate_split(  # build_split
-        #     cfg,
-        #     name,
-        #     d[f"num_{name}_videos"],
-        #     cfg.seed + {"train": 0, "test": 654321}[name],
-        #     workers,
-        #     output_dir,
-        #     d.get("num_validate_variants"),
-        #     f"  {name:8s} ",
-        # )
+        total += build_validate_split(  # build_split
+            cfg,
+            name,
+            d[f"num_{name}_trajectories"],
+            cfg.seed + {"train": 0, "test": 654321}[name],
+            workers,
+            multi_output_dir,
+            d.get(f"num_{name}_variants"),
+            f"  {name:8s} ",
+        )
 
         total += build_split(
             cfg,

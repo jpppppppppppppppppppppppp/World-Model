@@ -20,6 +20,7 @@ data_generation:
   workers: ${num_workers}
   num_frames: 17
   output_dir: dataset
+  multi_output_dir: dataset_multi
   object_area_range: [6, 18]  # [min, max] object area in patch units
   margin: 8
 
@@ -35,8 +36,11 @@ data_generation:
 
   num_train_videos: 100000
   num_test_videos: 10000
-  num_validate_trajectories: 1000
-  num_validate_variants: 10    # visual variants per trajectory
+  ### single traj multi appearance
+  num_train_trajectories: 1000
+  num_train_variants: 10    # visual variants per trajectory
+  num_test_trajectories: 100
+  num_test_variants: 5     # visual variants per trajectory
 
 
 data:

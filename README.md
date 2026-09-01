@@ -11,8 +11,10 @@ Inspired by [XFactor](https://arxiv.org/abs/2510.13063).
 ```bash
 conda create -n worldmodel python=3.12
 conda activate worldmodel
-pip install -e .             # data pipeline
-pip install -e ".[all]"      # + training
+pip install uv
+
+uv pip install -e .             # data pipeline
+uv pip install -e ".[all]"      # + training
 ```
 
 ## Usage
