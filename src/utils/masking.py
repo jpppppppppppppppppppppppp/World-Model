@@ -7,7 +7,7 @@ from omegaconf import DictConfig
 
 
 class MaskGenerator:
-    """Generate complementary random patch masks for XFactor-style self-supervision."""
+    """Generate two independent random masks for self-supervised views."""
 
     def __init__(self, cfg: DictConfig):
         self.image_size = cfg.image_size
@@ -15,31 +15,28 @@ class MaskGenerator:
         self.num_h = cfg.image_size // cfg.patch_size
         self.num_w = cfg.image_size // cfg.patch_size
         self.num_patches = self.num_h * self.num_w
-        self.r_min, self.r_max = cfg.mask_ratio_range
+        mask_cfg = (
+            cfg
+            if "mask_ratio_range" in cfg
+            else cfg.data.train.common_config
+        )
+        self.r_min, self.r_max = mask_cfg.mask_ratio_range
+
+    def _sample_visible_mask(self) -> torch.Tensor:
+        mask_ratio = np.random.uniform(self.r_min, self.r_max)
+        num_visible = max(1, int(self.num_patches * (1.0 - mask_ratio)))
+        visible = torch.randperm(self.num_patches)[:num_visible]
+        mask = torch.zeros(self.num_patches)
+        mask[visible] = 1.0
+        mask = mask.reshape(1, 1, self.num_h, self.num_w)
+        return mask.repeat_interleave(self.patch_size, dim=2).repeat_interleave(
+            self.patch_size, dim=3
+        )
 
     def generate(self) -> Tuple[torch.Tensor, torch.Tensor]:
-        """Returns (mask_a, mask_b) as (H, W) tensors in {0,1}, complementary."""
-        ratio = np.random.uniform(self.r_min, self.r_max)
-        num_visible = max(1, int(self.num_patches * ratio))
-
-        idx = torch.randperm(self.num_patches)
-        visible_a = idx[:num_visible]
-        visible_b = idx[num_visible:]
-
-        mask_a = torch.zeros(self.num_patches)
-        mask_a[visible_a] = 1.0
-        mask_a = mask_a.reshape(1, 1, self.num_h, self.num_w)
-        mask_a = mask_a.repeat_interleave(self.patch_size, dim=2).repeat_interleave(
-            self.patch_size, dim=3
-        )
-
-        mask_b = torch.zeros(self.num_patches)
-        mask_b[visible_b] = 1.0
-        mask_b = mask_b.reshape(1, 1, self.num_h, self.num_w)
-        mask_b = mask_b.repeat_interleave(self.patch_size, dim=2).repeat_interleave(
-            self.patch_size, dim=3
-        )
-
+        """Return independent visible masks as two (H, W) tensors in {0,1}."""
+        mask_a = self._sample_visible_mask()
+        mask_b = self._sample_visible_mask()
         return mask_a.squeeze(0).squeeze(0), mask_b.squeeze(0).squeeze(0)
 
     def apply(self, frames: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:

@@ -203,28 +203,61 @@ class ImageLoss(nn.Module):
             perceptual_loss = self.perceptual(
                 pred.reshape(B * T, *pred.shape[2:]), gt.reshape(B * T, *gt.shape[2:])
             )
-            total = total + self.lpips_weight * perceptual_loss
+            total = total + self.lperception * perceptual_loss
         return total
+
+    def _subset_losses(
+        self,
+        pred: dict,
+        gt_a: torch.Tensor,
+        gt_b: torch.Tensor,
+        selector: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        zero = pred["pred_a_act_a"].sum() * 0.0
+        if not selector.any():
+            return zero, zero
+
+        a_a = pred["pred_a_act_a"][selector]
+        b_b = pred["pred_b_act_b"][selector]
+        a_b = pred["pred_a_act_b"][selector]
+        b_a = pred["pred_b_act_a"][selector]
+        gt_a = gt_a[selector]
+        gt_b = gt_b[selector]
+
+        recon = self._pixel_loss(a_a, gt_a) + self._pixel_loss(b_b, gt_b)
+        # condition A keeps appearance A, so an action extracted from B must
+        # still reconstruct A's future. The reverse direction targets B.
+        transfer = self._pixel_loss(a_b, gt_a) + self._pixel_loss(b_a, gt_b)
+        return recon, transfer
 
     def forward(self, pred: dict, batch: dict) -> dict:
         source = batch["source"]
-        gt = batch["images"][:, source:]  # (B, T, C, H, W)
-        device = gt.device
+        gt_a = batch["images_a"][:, source:]
+        gt_b = batch["images_b"][:, source:]
+        self_supervised = batch["self_supervised"].bool()
+        explicit_transfer = ~self_supervised
 
-        a_a, b_b, a_b, b_a = (
-            pred["pred_a_act_a"],
-            pred["pred_b_act_b"],
-            pred["pred_a_act_b"],
-            pred["pred_b_act_a"],
+        self_recon, self_trans = self._subset_losses(
+            pred, gt_a, gt_b, self_supervised
+        )
+        explicit_recon, explicit_trans = self._subset_losses(
+            pred, gt_a, gt_b, explicit_transfer
         )
 
-        losses = {}
-        losses["loss_recon"] = torch.tensor(0.0, device=device)
-        losses["loss_trans"] = torch.tensor(0.0, device=device)
-        if self.l_recon > 0:
-            losses["loss_recon"] = self._pixel_loss(a_a, gt) + self._pixel_loss(b_b, gt)
-        if self.l_trans > 0:
-            losses["loss_trans"] = self._pixel_loss(a_b, gt) + self._pixel_loss(b_a, gt)
+        # Average over the active training modes so a rare explicit-transfer
+        # sample is not drowned out by the larger self-supervised subset.
+        active_modes = int(self_supervised.any()) + int(explicit_transfer.any())
+        active_modes = max(active_modes, 1)
+        losses = {
+            "loss_self_recon": self_recon,
+            "loss_self_transfer": self_trans,
+            "loss_explicit_recon": explicit_recon,
+            "loss_explicit_transfer": explicit_trans,
+            "loss_recon": (self_recon + explicit_recon) / active_modes,
+            "loss_trans": (self_trans + explicit_trans) / active_modes,
+            "self_supervised_ratio": self_supervised.float().mean().detach(),
+            "mask_usage_ratio": batch["use_mask"].float().mean().detach(),
+        }
         losses["objective"] = (
             self.l_recon * losses["loss_recon"] + self.l_trans * losses["loss_trans"]
         )

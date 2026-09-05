@@ -44,36 +44,65 @@ class ComposedDataset(Dataset, ABC):
         self.patch_size = common_config.patch_size
         self.num_patches = (self.image_size // self.patch_size) ** 2
         self.mask_ratio_range = common_config.mask_ratio_range
+        self.explicit_transfer_mask_prob = common_config.get(
+            "explicit_transfer_mask_prob", 0.3
+        )
 
     def __len__(self):
         return self.total_samples
 
     def _sample_mask(self) -> torch.Tensor:
-        """Sample a random binary patch mask (P,) with ratio in mask_ratio_range."""
+        """Return visible patches after hiding a sampled fraction of the image."""
         r_min, r_max = self.mask_ratio_range
-        target = np.random.uniform(r_min, r_max)
-        n_keep = max(1, int(self.num_patches * target))
+        mask_ratio = np.random.uniform(r_min, r_max)
+        n_visible = max(1, int(self.num_patches * (1.0 - mask_ratio)))
 
-        indices = torch.randperm(self.num_patches)[:n_keep]
+        indices = torch.randperm(self.num_patches)[:n_visible]
         mask = torch.zeros(self.num_patches)
         mask[indices] = 1.0
         return mask.bool()
 
+    @staticmethod
+    def _images_to_tensor(images) -> torch.Tensor:
+        images = torch.from_numpy(np.stack(images).astype(np.float32)).contiguous()
+        return images.permute(0, 3, 1, 2).to(torch.get_default_dtype()).div(255)
+
     def __getitem__(self, idx_tuple):
         batch = self.base_dataset[idx_tuple]
 
-        images = torch.from_numpy(
-            np.stack(batch["images"]).astype(np.float32)
-        ).contiguous()
-        images = images.permute(0, 3, 1, 2).to(torch.get_default_dtype()).div(255)
+        self_supervised = bool(batch.get("self_supervised", True))
+        images_a = self._images_to_tensor(batch.get("images_a", batch.get("images")))
+        if self_supervised:
+            images_b = images_a.clone()
+            variant_a = variant_b = batch["seq_name"]
+        else:
+            images_b = self._images_to_tensor(batch["images_b"])
+            variant_a = batch["variant_a"]
+            variant_b = batch["variant_b"]
 
-        mask = self._sample_mask()
+        # Self-supervised samples always use two independent masks. Explicit
+        # transfer samples only use masks according to the configured probability.
+        use_mask = self_supervised or (
+            np.random.random() < self.explicit_transfer_mask_prob
+        )
+        if use_mask:
+            mask_a = self._sample_mask()
+            mask_b = self._sample_mask()
+        else:
+            mask_a = torch.ones(self.num_patches, dtype=torch.bool)
+            mask_b = torch.ones(self.num_patches, dtype=torch.bool)
 
         return {
             "seq_name": batch["seq_name"],
+            "variant_a": variant_a,
+            "variant_b": variant_b,
             "ids": batch["ids"],
-            "images": images,
-            "mask": mask,
+            "images_a": images_a,
+            "images_b": images_b,
+            "self_supervised": torch.tensor(self_supervised, dtype=torch.bool),
+            "use_mask": torch.tensor(use_mask, dtype=torch.bool),
+            "mask_a": mask_a,
+            "mask_b": mask_b,
         }
 
 

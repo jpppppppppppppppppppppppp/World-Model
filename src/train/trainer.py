@@ -694,7 +694,7 @@ class Trainer:
 
                 loss = loss_dict["objective"]
                 loss_key = f"Loss/{phase}_loss_objective"
-                batch_size = chunked_batch["images"].shape[0]
+                batch_size = chunked_batch["images_a"].shape[0]
 
                 if not math.isfinite(loss.item()):
                     error_msg = f"Loss is {loss.item()}, attempting to stop training"
@@ -711,7 +711,12 @@ class Trainer:
         flipped version of itself.
         """
         tensor_keys = [
-            "images",
+            "images_a",
+            "images_b",
+            "mask_a",
+            "mask_b",
+            "self_supervised",
+            "use_mask",
             "depths",
             "extrinsics",
             "intrinsics",
@@ -755,8 +760,10 @@ class Trainer:
             A dictionary containing the computed losses.
         """
         y_hat = model(
-            images=batch["images"],
-            mask=batch["mask"],
+            images_a=batch["images_a"],
+            images_b=batch["images_b"],
+            mask_a=batch["mask_a"],
+            mask_b=batch["mask_b"],
             source=batch["source"],
             target=batch["target"],
         )
@@ -774,7 +781,7 @@ class Trainer:
     ):
         """Updates average meters and logs scalar values to TensorBoard."""
         keys_to_log = self._get_scalar_log_keys(phase)
-        batch_size = data["images"].shape[0]
+        batch_size = data["images_a"].shape[0]
         for key in keys_to_log:
             if key in data:
                 value = data[key].item() if torch.is_tensor(data[key]) else data[key]

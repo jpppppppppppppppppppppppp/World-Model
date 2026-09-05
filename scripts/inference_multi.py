@@ -90,14 +90,25 @@ def main():
     images_v0 = all_frames[v0_name][:S].unsqueeze(0).to(device)  # (1, S, C, H, W)
     P = (cfg.image_size // cfg.patch_size) ** 2
     r_min, r_max = cfg.data["train"]["common_config"]["mask_ratio_range"]
-    n_keep = max(1, int(P * np.random.uniform(r_min, r_max)))
-    idx = torch.randperm(P)[:n_keep]
-    mask = torch.zeros(P, device=device).bool()
-    mask[idx] = True
+    def sample_visible_mask():
+        mask_ratio = np.random.uniform(r_min, r_max)
+        n_visible = max(1, int(P * (1.0 - mask_ratio)))
+        idx = torch.randperm(P)[:n_visible]
+        visible_mask = torch.zeros(P, device=device).bool()
+        visible_mask[idx] = True
+        return visible_mask
+
+    mask_a = sample_visible_mask()
+    mask_b = sample_visible_mask()
 
     with torch.no_grad():
         result_v0 = model(
-            images=images_v0, source=source, target=S - source, mask=mask.unsqueeze(0)
+            images_a=images_v0,
+            images_b=images_v0,
+            source=source,
+            target=S - source,
+            mask_a=mask_a.unsqueeze(0),
+            mask_b=mask_b.unsqueeze(0),
         )
 
     # --- Transfer: action from v0, condition from v1 ---
@@ -108,7 +119,7 @@ def main():
         B = 1
         tokens_v0, loc = model.encoder.process_image(images_v0)
         tokens_v0 = tokens_v0.view(B, S, -1, model.embed_dim)
-        enc_v0 = model.encoder.process_mask(tokens_v0, mask.unsqueeze(0))
+        enc_v0 = model.encoder.process_mask(tokens_v0, mask_a.unsqueeze(0))
         act_v0, _, _ = model.encoder.process_token(enc_v0, loc)
         act_v0 = act_v0[:, source:]  # target-frame action tokens from v0
 
@@ -116,7 +127,7 @@ def main():
         tokens_v1, _ = model.encoder.process_image(images_v1)
         tokens_v1 = tokens_v1.view(B, S, -1, model.embed_dim)
         cond_v1 = model.decoder.process_mask(
-            tokens_v1[:, :source, ...], mask.unsqueeze(0)
+            tokens_v1[:, :source, ...], mask_b.unsqueeze(0)
         )
         transfer_pred = model.decoder.process_token_with_action(cond_v1, loc, act_v0)
 

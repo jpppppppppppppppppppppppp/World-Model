@@ -9,12 +9,15 @@ Inspired by [XFactor](https://arxiv.org/abs/2510.13063).
 ## Setup
 
 ```bash
-conda create -n worldmodel python=3.12
-conda activate worldmodel
-pip install uv
+# Install uv (only once per machine)
+curl -LsSf https://astral.sh/uv/install.sh | sh
 
-uv pip install -e .             # data pipeline
-uv pip install -e ".[all]"      # + training
+# Create environment with Python 3.12
+uv venv --python 3.12
+
+# Install dependencies
+uv sync                    # data pipeline
+uv sync --extra all        # + training
 ```
 
 ## Usage

@@ -19,8 +19,8 @@ dependencies = [
 
 [project.optional-dependencies]
 all = [
-    "torch>=2.5",
-    "torchvision>=0.20",
+    "torch==2.11.0",
+    "torchvision==0.26.0",
     "einops>=0.7",
     "lpips>=0.1",
     "tensorboard>=2.14",
@@ -34,3 +34,14 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools.packages.find]
 where = ["src"]
 include = ["*"]
+
+# ---- PyTorch CUDA 12.8 ----
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu128" }
+torchvision = { index = "pytorch-cu128" }
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true

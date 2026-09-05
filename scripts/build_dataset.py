@@ -1,3 +1,4 @@
+import json
 import sys
 from pathlib import Path
 from multiprocessing import Pool, Manager
@@ -11,6 +12,69 @@ from omegaconf import DictConfig
 from tqdm import tqdm
 
 from src.data.generator import VideoGenerator
+
+
+MANIFEST_NAME = "manifest.json"
+MANIFEST_SCHEMA = "worldmodel.synthetic_dataset"
+MANIFEST_VERSION = 1
+
+
+def _frame_files(num_frames: int) -> list[str]:
+    return [f"frame_{frame_id:02d}.png" for frame_id in range(num_frames)]
+
+
+def _write_manifest(split_dir: Path, payload: dict) -> None:
+    """Atomically publish a completed split-level dataset index."""
+    manifest = {
+        "schema": MANIFEST_SCHEMA,
+        "version": MANIFEST_VERSION,
+        **payload,
+    }
+    output_path = split_dir / MANIFEST_NAME
+    temporary_path = split_dir / f".{MANIFEST_NAME}.tmp"
+    with open(temporary_path, "w") as f:
+        json.dump(manifest, f, separators=(",", ":"))
+    temporary_path.replace(output_path)
+
+
+def _write_single_manifest(
+    split_dir: Path, split: str, num_videos: int, cfg: DictConfig
+) -> None:
+    _write_manifest(
+        split_dir,
+        {
+            "layout": "single",
+            "split": split,
+            "image_size": [cfg.image_size, cfg.image_size],
+            "frame_files": _frame_files(cfg.data_generation.num_frames),
+            "sequences": [f"{video_id:07d}" for video_id in range(num_videos)],
+        },
+    )
+
+
+def _write_transfer_manifest(
+    split_dir: Path,
+    split: str,
+    num_trajectories: int,
+    num_variants: int,
+    cfg: DictConfig,
+) -> None:
+    _write_manifest(
+        split_dir,
+        {
+            "layout": "trajectory_variants",
+            "split": split,
+            "image_size": [cfg.image_size, cfg.image_size],
+            "frame_files": _frame_files(cfg.data_generation.num_frames),
+            "trajectories": [
+                f"{trajectory_id:07d}"
+                for trajectory_id in range(num_trajectories)
+            ],
+            "variants": [
+                f"variant_{variant_id:02d}" for variant_id in range(num_variants)
+            ],
+        },
+    )
 
 
 def _generate_chunk(args: Tuple) -> int:
@@ -53,8 +117,6 @@ def _generate_validate_chunk(args: Tuple) -> int:
 
                 img = (frames[t].permute(1, 2, 0).numpy() * 255).astype(np.uint8)
                 Image.fromarray(img).save(var_dir / f"frame_{t:02d}.png")
-            import json
-
             meta["frames"] = [
                 {
                     "file_path": f"frame_{t:02d}.png",
@@ -98,7 +160,9 @@ def build_split(cfg, name, num_videos, base_seed, workers, output_dir, desc):
                 pbar.update(current - last)
                 last = current
             pbar.update(counter.value - last)
-    return sum(result.get())
+    generated = sum(result.get())
+    _write_single_manifest(split_dir, name, generated, cfg)
+    return generated
 
 
 def build_validate_split(
@@ -141,7 +205,9 @@ def build_validate_split(
                 pbar.update(current - last)
                 last = current
             pbar.update(counter.value - last)
-    return sum(result.get())
+    generated = sum(result.get())
+    _write_transfer_manifest(split_dir, name, generated, num_variants, cfg)
+    return generated
 
 
 @hydra.main(config_path="../configs", config_name="config", version_base=None)
@@ -154,21 +220,25 @@ def main(cfg: DictConfig):
     workers = cfg.data_generation.workers
     d = cfg.data_generation
 
-    total = 0
-    # train / test: one video per trajectory
+    single_total = 0
+    transfer_trajectory_total = 0
+    transfer_video_total = 0
     for name in ["train", "test"]:
-        total += build_validate_split(  # build_split
+        num_trajectories = d[f"num_{name}_trajectories"]
+        num_variants = d[f"num_{name}_variants"]
+        transfer_trajectory_total += build_validate_split(
             cfg,
             name,
-            d[f"num_{name}_trajectories"],
+            num_trajectories,
             cfg.seed + {"train": 0, "test": 654321}[name],
             workers,
             multi_output_dir,
-            d.get(f"num_{name}_variants"),
+            num_variants,
             f"  {name:8s} ",
         )
+        transfer_video_total += num_trajectories * num_variants
 
-        total += build_split(
+        single_total += build_split(
             cfg,
             name,
             d[f"num_{name}_videos"],
@@ -178,10 +248,10 @@ def main(cfg: DictConfig):
             f"  {name:8s} ",
         )
 
-    nv = d.get("num_validate_variants", 1)
-    nvt = d.get("num_validate_trajectories", 0)
     print(
-        f"Done: {total} trajectories ({nvt} validate × {nv} variants) in {output_dir}"
+        f"Done: {single_total} single videos in {output_dir}; "
+        f"{transfer_trajectory_total} transfer trajectories / "
+        f"{transfer_video_total} variants in {multi_output_dir}"
     )
 
 

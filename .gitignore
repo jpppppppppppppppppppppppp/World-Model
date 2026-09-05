@@ -12,7 +12,7 @@ outputs/
 videos/
 .ipynb_checkpoints/
 .DS_Store
-dataset*/
+/dataset*/
 .vscode/
 *.txt
 events.*
@@ -21,3 +21,7 @@ debug*
 *logs*
 *checkpoint*
 *cache*
+*.lock
+.python-version
+*.slurm
+!train.slurm

@@ -38,7 +38,9 @@ class DynamicTorchDataset(ABC):
             source_min = common_config.get("source_min", 2)
             target_range = common_config.get("target_range", None)
             self.collate_fn = get_collate_fn(
-                source_min=source_min, target_range=target_range
+                source_min=source_min,
+                target_range=target_range,
+                frame_key="images_a",
             )
         else:
             self.collate_fn = collate_fn

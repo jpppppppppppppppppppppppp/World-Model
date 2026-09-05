@@ -71,18 +71,26 @@ def main():
     # Create random patch mask (P,)
     P = (cfg.image_size // cfg.patch_size) ** 2
     r_min, r_max = cfg.data["train"]["common_config"]["mask_ratio_range"]
-    n_keep = max(1, int(P * np.random.uniform(r_min, r_max)))
-    idx = torch.randperm(P)[:n_keep]
-    patch_mask = torch.zeros(P, device=device).bool()
-    patch_mask[idx] = True
+    def sample_visible_mask():
+        mask_ratio = np.random.uniform(r_min, r_max)
+        n_visible = max(1, int(P * (1.0 - mask_ratio)))
+        idx = torch.randperm(P)[:n_visible]
+        visible_mask = torch.zeros(P, device=device).bool()
+        visible_mask[idx] = True
+        return visible_mask
+
+    mask_a = sample_visible_mask()
+    mask_b = sample_visible_mask()
 
     source = min(args.source, S - 2)
     with torch.no_grad():
         result = model(
-            images=images,
+            images_a=images,
+            images_b=images,
             source=source,
             target=S - source,
-            mask=patch_mask.unsqueeze(0),
+            mask_a=mask_a.unsqueeze(0),
+            mask_b=mask_b.unsqueeze(0),
         )
 
     # Save results
@@ -95,13 +103,13 @@ def main():
 
     # Save mask visualization on first frame
     g = cfg.image_size // cfg.patch_size
-    px_patch = (
-        patch_mask.view(g, g)
-        .repeat_interleave(cfg.patch_size, 0)
-        .repeat_interleave(cfg.patch_size, 1)
-    )
-    vutils.save_image(images[0, 0] * px_patch.to(device), out_dir / "mask_a.png")
-    vutils.save_image(images[0, 0] * (~px_patch).to(device), out_dir / "mask_b.png")
+    for name, patch_mask in [("mask_a", mask_a), ("mask_b", mask_b)]:
+        px_patch = (
+            patch_mask.view(g, g)
+            .repeat_interleave(cfg.patch_size, 0)
+            .repeat_interleave(cfg.patch_size, 1)
+        )
+        vutils.save_image(images[0, 0] * px_patch, out_dir / f"{name}.png")
 
     # Save predictions — model outputs (1, T, C, H, W)
     for key in result:

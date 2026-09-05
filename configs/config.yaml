@@ -55,7 +55,8 @@ data:
       aspects: [0.99, 1]
       image_size: ${image_size}
       patch_size: ${patch_size}
-      mask_ratio_range: [0.4, 0.6]
+      mask_ratio_range: [0.6, 0.8]  # fraction of patches hidden
+      explicit_transfer_mask_prob: 0.3
       debug: False
       inside_random: True
       source_min: 2
@@ -65,7 +66,11 @@ data:
       dataset_configs:
         - _target_: data.datasets.synthetic.SyntheticDataset
           split: train
-          DIR: /home/jiangyu/code/worldmodel/dataset
+          DIR: ${data_generation.output_dir}
+          len_train: 500000
+        - _target_: data.datasets.synthetic_transfer.SyntheticTransferDataset
+          split: train
+          DIR: ${data_generation.multi_output_dir}
           len_train: 500000
   val:
     _target_: data.dynamic_dataloader.DynamicTorchDataset
@@ -78,7 +83,8 @@ data:
       aspects: [0.99, 1]
       image_size: ${image_size}
       patch_size: ${patch_size}
-      mask_ratio_range: [0.4, 0.6]
+      mask_ratio_range: [0.6, 0.8]  # fraction of patches hidden
+      explicit_transfer_mask_prob: 0.3
       debug: False
       inside_random: True
       source_min: 2
@@ -88,8 +94,12 @@ data:
       dataset_configs:
         - _target_: data.datasets.synthetic.SyntheticDataset
           split: test
-          DIR: /home/jiangyu/code/worldmodel/dataset
-          len_train: 10000
+          DIR: ${data_generation.output_dir}
+          len_test: 10000
+        - _target_: data.datasets.synthetic_transfer.SyntheticTransferDataset
+          split: test
+          DIR: ${data_generation.multi_output_dir}
+          len_test: 10000
 
 
 model:
@@ -150,12 +160,24 @@ logging:
         - loss_objective
         - loss_recon
         - loss_trans
+        - loss_self_recon
+        - loss_self_transfer
+        - loss_explicit_recon
+        - loss_explicit_transfer
+        - self_supervised_ratio
+        - mask_usage_ratio
     val:
       keys_to_log:
         - objective
         - loss_objective
         - loss_recon
         - loss_trans
+        - loss_self_recon
+        - loss_self_transfer
+        - loss_explicit_recon
+        - loss_explicit_transfer
+        - self_supervised_ratio
+        - mask_usage_ratio
 
 
 checkpoint:
