@@ -24,5 +24,4 @@ debug*
 *.lock
 .python-version
 *.slurm
-!train.slurm
 tmp/
