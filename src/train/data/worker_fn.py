@@ -1,7 +1,6 @@
 import torch
 import random
 import numpy as np
-import os
 import torch.distributed as dist
 from functools import partial
 
@@ -44,7 +43,7 @@ def get_world_size():
     return dist.get_world_size()
 
 
-def default_worker_init_fn(worker_id, num_workers, epoch, seed=0):
+def default_worker_init_fn(worker_id, num_workers, epoch, seed=0, rank=0, world_size=1):
     """
     Default function to initialize random seeds for dataloader workers.
 
@@ -57,9 +56,12 @@ def default_worker_init_fn(worker_id, num_workers, epoch, seed=0):
         epoch (int): Current training epoch.
         seed (int, optional): Base seed for randomization. Defaults to 0.
     """
-    rank = get_rank()
-    world_size = get_world_size()
-    distributed_rank = int(os.environ.get("RANK", None))
+    # Rank metadata is captured in the parent; spawned workers have no process group.
+    distributed_rank = rank
+    import cv2
+
+    cv2.setNumThreads(1)
+    torch.set_num_threads(1)
 
     # Use prime numbers for better distribution
     RANK_MULTIPLIER = 1
@@ -83,7 +85,7 @@ def default_worker_init_fn(worker_id, num_workers, epoch, seed=0):
     # print(f"Worker seed: {worker_seed}")
 
     torch.random.manual_seed(worker_seed)
-    np.random.seed(worker_seed)
+    np.random.seed(worker_seed % (2**32))
     random.seed(worker_seed)
     return
 
@@ -95,27 +97,31 @@ def get_collate_fn(
 ):
     """Return a collate function that injects random source/target frame indices."""
 
-    def collate(batch):
-        result = {}
-        for key in batch[0]:
-            if isinstance(batch[0][key], torch.Tensor):
-                result[key] = torch.stack([item[key] for item in batch])
-            else:
-                result[key] = [item[key] for item in batch]
+    return partial(
+        collate_frames, source_min=source_min, target_range=target_range, frame_key=frame_key
+    )
 
-        S = result[frame_key].shape[1]
 
-        if target_range is not None:
-            tgt = random.randint(target_range[0], min(target_range[1], S - source_min))
+def collate_frames(batch, *, source_min=2, target_range=None, frame_key="images"):
+    """Module-level callable so DataLoader workers can use spawn."""
+    result = {}
+    for key in batch[0]:
+        if isinstance(batch[0][key], torch.Tensor):
+            result[key] = torch.stack([item[key] for item in batch])
         else:
-            tgt = random.randint(1, S - source_min)
-        src = S - tgt
+            result[key] = [item[key] for item in batch]
 
-        result["source"] = src
-        result["target"] = tgt
-        return result
+    S = result[frame_key].shape[1]
 
-    return collate
+    if target_range is not None:
+        tgt = random.randint(target_range[0], min(target_range[1], S - source_min))
+    else:
+        tgt = random.randint(1, S - source_min)
+    src = S - tgt
+
+    result["source"] = src
+    result["target"] = tgt
+    return result
 
 
 def get_worker_init_fn(seed, num_workers, epoch, worker_init_fn=None):
@@ -140,4 +146,6 @@ def get_worker_init_fn(seed, num_workers, epoch, worker_init_fn=None):
         num_workers=num_workers,
         epoch=epoch,
         seed=seed,
+        rank=get_rank(),
+        world_size=get_world_size(),
     )

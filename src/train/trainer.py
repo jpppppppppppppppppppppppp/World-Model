@@ -2,38 +2,36 @@ import os
 
 # --- Environment Variable Setup for Performance and Debugging ---
 # Helps with memory fragmentation in PyTorch's memory allocator.
-os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 # Specifies the threading layer for MKL, can prevent hangs in some environments.
 os.environ["MKL_THREADING_LAYER"] = "GNU"
 # Provides full Hydra stack traces on error for easier debugging.
 os.environ["HYDRA_FULL_ERROR"] = "1"
 # Enables asynchronous error handling for NCCL, which can prevent hangs.
-os.environ["NCCL_ASYNC_ERROR_HANDLING"] = "1"
+os.environ.setdefault("TORCH_NCCL_ASYNC_ERROR_HANDLING", "1")
 
 
 import contextlib
 import gc
 import json
 import logging
-import math
 import time
 from datetime import timedelta
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 import torch
-import torch.distributed as dist
 import torch.nn as nn
 import torchvision
 from hydra.utils import instantiate
 from iopath.common.file_io import g_pathmgr
 
 from train.train_utils.checkpoint import DDPCheckpointSaver
-from train.train_utils.distributed import get_machine_local_and_dist_rank
+from accelerate import Accelerator
+from accelerate.utils import DistributedDataParallelKwargs, InitProcessGroupKwargs
 from train.train_utils.general import (
     safe_makedirs,
     get_resume_checkpoint,
     set_seeds,
-    is_dist_avail_and_initialized,
     DurationMeter,
     model_summary,
     AverageMeter,
@@ -42,11 +40,12 @@ from train.train_utils.general import (
 )
 from train.train_utils.logging import setup_logging
 from train.train_utils.optimizer import construct_optimizers
+from train.train_utils.health import check_finite_loss, watched_batches
 
 
 class Trainer:
     """
-    A generic trainer for DDP training. This should naturally support multi-node training.
+    Training managed by Accelerate, with rank-sharded dynamic data loaders.
 
     This class orchestrates the entire training and validation process, including:
     - Setting up the distributed environment (DDP).
@@ -113,6 +112,8 @@ class Trainer:
         self.optim_conf = optim
 
         # Store hyperparameters
+        if accum_steps < 1:
+            raise ValueError("accum_steps must be positive")
         self.accum_steps = accum_steps
         self.max_epochs = max_epochs
         self.mode = mode
@@ -120,9 +121,9 @@ class Trainer:
         self.limit_train_batches = limit_train_batches
         self.limit_val_batches = limit_val_batches
         self.seed_value = seed
+        self.stall_timeout_seconds = kwargs.get("stall_timeout_seconds", 300)
         self.patch_size = kwargs.get("patch_size", 14)
-        self._setup_device(device)
-        self._setup_torch_dist_and_backend(cuda, distributed)
+        self._setup_accelerator(device, cuda, distributed)
 
         # Setup logging directory and configure logger
         safe_makedirs(self.logging_conf.log_dir)
@@ -135,10 +136,6 @@ class Trainer:
             all_ranks=self.logging_conf.all_ranks,
         )
         set_seeds(seed, self.max_epochs, self.distributed_rank)
-
-        assert (
-            is_dist_avail_and_initialized()
-        ), "Torch distributed needs to be initialized before calling the trainer."
 
         # Instantiate components (model, loss, etc.)
         self._setup_components()
@@ -165,11 +162,16 @@ class Trainer:
             model_summary_path = os.path.join(self.logging_conf.log_dir, "model.txt")
             model_summary(self.model, log_file=model_summary_path)
 
-        # Wrap the model with DDP
-        self._setup_ddp_distributed_training(distributed, device)
+        # Accelerate owns wrapping, precision, and optimizer updates.
+        # Loaders already shard samples by rank; preparing them again would
+        # shard the data twice and disrupt the synchronized dynamic batch plan.
+        self.model = self.accelerator.prepare_model(self.model)
+        if self.mode != "val":
+            for optim in self.optims:
+                optim.optimizer = self.accelerator.prepare_optimizer(optim.optimizer)
 
         # Barrier to ensure all processes are synchronized before starting
-        dist.barrier()
+        self.accelerator.wait_for_everyone()
 
     def _setup_timers(self):
         """Initializes timers for tracking total elapsed time."""
@@ -187,23 +189,38 @@ class Trainer:
             f"Environment:\n{json.dumps(dict(os.environ), sort_keys=True, indent=2)}"
         )
 
-    def _setup_torch_dist_and_backend(
-        self, cuda_conf: Dict, distributed_conf: Dict
-    ) -> None:
-        """Initializes the distributed process group and configures PyTorch backends."""
-        if torch.cuda.is_available():
-            # Configure CUDA backend settings for performance
+    def _setup_accelerator(self, device, cuda_conf, distributed_conf):
+        if device not in {"cuda", "cpu"}:
+            raise ValueError(f"Unsupported device: {device}")
+        amp = self.optim_conf.amp
+        precision = {"bfloat16": "bf16", "float16": "fp16"}[amp.amp_dtype] if amp.enabled else "no"
+        self.accelerator = Accelerator(
+            cpu=device == "cpu",
+            mixed_precision=precision,
+            # accum_steps splits one dynamic batch; it is handled below with
+            # no_sync and explicit weighting, not across loader iterations.
+            gradient_accumulation_steps=1,
+            kwargs_handlers=[
+                DistributedDataParallelKwargs(
+                    find_unused_parameters=distributed_conf.find_unused_parameters,
+                    gradient_as_bucket_view=distributed_conf.gradient_as_bucket_view,
+                    bucket_cap_mb=distributed_conf.bucket_cap_mb,
+                    broadcast_buffers=distributed_conf.broadcast_buffers,
+                ),
+                InitProcessGroupKwargs(
+                    backend="gloo" if device == "cpu" else distributed_conf.backend,
+                    timeout=timedelta(minutes=distributed_conf.timeout_mins),
+                ),
+            ],
+        )
+        self.device = self.accelerator.device
+        self.rank = self.distributed_rank = self.accelerator.process_index
+        self.local_rank = self.accelerator.local_process_index
+        if self.device.type == "cuda":
             torch.backends.cudnn.deterministic = cuda_conf.cudnn_deterministic
             torch.backends.cudnn.benchmark = cuda_conf.cudnn_benchmark
             torch.backends.cuda.matmul.allow_tf32 = cuda_conf.allow_tf32
             torch.backends.cudnn.allow_tf32 = cuda_conf.allow_tf32
-
-        # Initialize the DDP process group
-        dist.init_process_group(
-            backend=distributed_conf.backend,
-            timeout=timedelta(minutes=distributed_conf.timeout_mins),
-        )
-        self.rank = dist.get_rank()
 
     def _load_resuming_checkpoint(self, ckpt_path: str):
         """Loads a checkpoint from the given path to resume training."""
@@ -223,32 +240,24 @@ class Trainer:
             )
 
         # Load optimizer state if available and in training mode
-        if "optimizer" in checkpoint:
+        if "optimizer" in checkpoint and self.mode != "val":
             logging.info(f"Loading optimizer state dict (rank {self.rank})")
             self.optims[0].optimizer.load_state_dict(checkpoint["optimizer"])
 
         # Load training progress
         if "epoch" in checkpoint:
             self.epoch = checkpoint["epoch"]
+        elif "prev_epoch" in checkpoint:
+            # Older checkpoints only saved the epoch that just finished.
+            self.epoch = checkpoint["prev_epoch"] + 1
         self.steps = (
             checkpoint["steps"] if "steps" in checkpoint else {"train": 0, "val": 0}
         )
         self.ckpt_time_elapsed = checkpoint.get("time_elapsed", 0)
 
         # Load AMP scaler state if available
-        if self.optim_conf.amp.enabled and "scaler" in checkpoint:
-            self.scaler.load_state_dict(checkpoint["scaler"])
-
-    def _setup_device(self, device: str):
-        """Sets up the device for training (CPU or CUDA)."""
-        self.local_rank, self.distributed_rank = get_machine_local_and_dist_rank()
-        if device == "cuda":
-            self.device = torch.device("cuda", self.local_rank)
-            torch.cuda.set_device(self.local_rank)
-        elif device == "cpu":
-            self.device = torch.device("cpu")
-        else:
-            raise ValueError(f"Unsupported device: {device}")
+        if self.accelerator.scaler is not None and checkpoint.get("scaler"):
+            self.accelerator.scaler.load_state_dict(checkpoint["scaler"])
 
     def _setup_components(self):
         """Initializes all core training components using Hydra configs."""
@@ -261,9 +270,8 @@ class Trainer:
             self.logging_conf.tensorboard_writer, _recursive_=False
         )
         self.model = instantiate(self.model_conf, _recursive_=False)
-        self.loss = instantiate(self.loss_conf, _recursive_=False)
+        self.loss = instantiate(self.loss_conf, device=str(self.device), _recursive_=False)
         self.gradient_clipper = instantiate(self.optim_conf.gradient_clip)
-        self.scaler = torch.cuda.amp.GradScaler(enabled=self.optim_conf.amp.enabled)
 
         logging.info("Successfully initialized training components.")
 
@@ -282,23 +290,6 @@ class Trainer:
         if self.mode in ["train"]:
             self.train_dataset = instantiate(self.data_conf.train, _recursive_=False)
             self.train_dataset.seed = self.seed_value
-
-    def _setup_ddp_distributed_training(self, distributed_conf: Dict, device: str):
-        """Wraps the model with DistributedDataParallel (DDP)."""
-        assert isinstance(self.model, torch.nn.Module)
-
-        ddp_options = dict(
-            find_unused_parameters=distributed_conf.find_unused_parameters,
-            gradient_as_bucket_view=distributed_conf.gradient_as_bucket_view,
-            bucket_cap_mb=distributed_conf.bucket_cap_mb,
-            broadcast_buffers=distributed_conf.broadcast_buffers,
-        )
-
-        self.model = nn.parallel.DistributedDataParallel(
-            self.model,
-            device_ids=[self.local_rank] if device == "cuda" else [],
-            **ddp_options,
-        )
 
     def save_checkpoint(self, epoch: int, checkpoint_names: Optional[List[str]] = None):
         """
@@ -321,6 +312,7 @@ class Trainer:
                 checkpoint_names.append(f"checkpoint_{int(epoch)}")
 
         checkpoint_content = {
+            "epoch": epoch + 1,
             "prev_epoch": epoch,
             "steps": self.steps,
             "time_elapsed": self.time_elapsed_meter.val,
@@ -329,10 +321,10 @@ class Trainer:
 
         if len(self.optims) == 1:
             checkpoint_content["optimizer"] = checkpoint_content["optimizer"][0]
-        if self.optim_conf.amp.enabled:
-            checkpoint_content["scaler"] = self.scaler.state_dict()
+        if self.accelerator.scaler is not None:
+            checkpoint_content["scaler"] = self.accelerator.scaler.state_dict()
 
-        # Save the checkpoint for DDP only
+        # Keep the existing checkpoint format, using the unwrapped model.
         saver = DDPCheckpointSaver(
             checkpoint_folder,
             checkpoint_names=checkpoint_names,
@@ -340,8 +332,7 @@ class Trainer:
             epoch=epoch,
         )
 
-        if isinstance(self.model, torch.nn.parallel.DistributedDataParallel):
-            model = self.model.module
+        model = self.accelerator.unwrap_model(self.model)
 
         saver.save_checkpoint(
             model=model,
@@ -378,7 +369,9 @@ class Trainer:
                 self.distributed_rank,
             )
 
-            dataloader = self.train_dataset.get_loader(epoch=int(self.epoch))
+            dataloader = self.train_dataset.get_loader(
+                epoch=int(self.epoch), max_batches=self.limit_train_batches
+            )
             self.train_epoch(dataloader)
 
             # Save checkpoint after each training epoch
@@ -388,7 +381,8 @@ class Trainer:
             del dataloader
             gc.collect()
             torch.cuda.empty_cache()
-            torch.cuda.reset_peak_memory_stats()
+            if self.device.type == "cuda":
+                torch.cuda.reset_peak_memory_stats()
 
             # Run validation at the specified frequency
             # Skips validation after the last training epoch, as it can be run separately.
@@ -408,13 +402,16 @@ class Trainer:
             logging.info("No validation dataset configured. Skipping validation.")
             return
 
-        dataloader = self.val_dataset.get_loader(epoch=int(self.epoch))
+        dataloader = self.val_dataset.get_loader(
+            epoch=int(self.epoch), max_batches=self.limit_val_batches
+        )
         self.val_epoch(dataloader)
 
         del dataloader
         gc.collect()
         torch.cuda.empty_cache()
-        torch.cuda.reset_peak_memory_stats()
+        if self.device.type == "cuda":
+            torch.cuda.reset_peak_memory_stats()
 
     @torch.no_grad()
     def val_epoch(self, val_loader):
@@ -453,31 +450,22 @@ class Trainer:
             else self.limit_val_batches
         )
 
-        for data_iter, batch in enumerate(val_loader):
-            if data_iter > limit_val_batches:
-                break
+        for data_iter, batch in watched_batches(
+            val_loader, limit_val_batches, phase=phase, rank=self.rank,
+            timeout=self.stall_timeout_seconds,
+        ):
 
             # measure data loading time
             data_time.update(time.time() - end)
             data_times.append(data_time.val)
 
-            with torch.cuda.amp.autocast(enabled=False):
+            with torch.autocast(self.device.type, enabled=False):
                 batch = self._process_batch(batch)
             batch = copy_data_to_device(batch, self.device, non_blocking=True)
 
-            amp_type = self.optim_conf.amp.amp_dtype
-            assert amp_type in ["bfloat16", "float16"], f"Invalid Amp type: {amp_type}"
-            if amp_type == "bfloat16":
-                amp_type = torch.bfloat16
-            else:
-                amp_type = torch.float16
-
             # compute output
             with torch.no_grad():
-                with torch.cuda.amp.autocast(
-                    enabled=self.optim_conf.amp.enabled,
-                    dtype=amp_type,
-                ):
+                with self.accelerator.autocast():
                     _ = self._step(batch, self.model, phase, loss_meters)
 
             # measure elapsed time
@@ -489,7 +477,7 @@ class Trainer:
             )
 
             if torch.cuda.is_available():
-                mem.update(torch.cuda.max_memory_allocated() // 1e9)
+                mem.update(torch.cuda.max_memory_allocated() // 1e9 if self.device.type == "cuda" else 0)
 
             if data_iter % self.logging_conf.log_freq == 0:
                 progress.display(data_iter)
@@ -542,15 +530,16 @@ class Trainer:
             # setup gradient clipping at the beginning of training
             self.gradient_clipper.setup_clipping(self.model)
 
-        for data_iter, batch in enumerate(train_loader):
-            if data_iter > limit_train_batches:
-                break
+        for data_iter, batch in watched_batches(
+            train_loader, limit_train_batches, phase=phase, rank=self.rank,
+            timeout=self.stall_timeout_seconds,
+        ):
 
             # measure data loading time
             data_time.update(time.time() - end)
             data_times.append(data_time.val)
 
-            with torch.cuda.amp.autocast(enabled=False):
+            with torch.autocast(self.device.type, enabled=False):
                 batch = self._process_batch(batch)
 
             # def save_ply(points, colors, filename):
@@ -577,7 +566,7 @@ class Trainer:
 
             batch = copy_data_to_device(batch, self.device, non_blocking=True)
 
-            accum_steps = self.accum_steps
+            accum_steps = min(self.accum_steps, batch["images_a"].shape[0])
 
             if accum_steps == 1:
                 chunked_batches = [batch]
@@ -628,7 +617,7 @@ class Trainer:
             # Clipping gradients and detecting diverging gradients
             if self.gradient_clipper is not None:
                 for optim in self.optims:
-                    self.scaler.unscale_(optim.optimizer)
+                    self.accelerator.unscale_gradients(optim.optimizer)
 
                 grad_norm_dict = self.gradient_clipper(model=self.model)
 
@@ -637,8 +626,7 @@ class Trainer:
 
             # Optimizer step
             for optim in self.optims:
-                self.scaler.step(optim.optimizer)
-            self.scaler.update()
+                optim.optimizer.step()
 
             # Measure elapsed time
             batch_time.update(time.time() - end)
@@ -646,7 +634,7 @@ class Trainer:
             self.time_elapsed_meter.update(
                 time.time() - self.start_time + self.ckpt_time_elapsed
             )
-            mem.update(torch.cuda.max_memory_allocated() // 1e9)
+            mem.update(torch.cuda.max_memory_allocated() // 1e9 if self.device.type == "cuda" else 0)
 
             if data_iter % self.logging_conf.log_freq == 0:
                 progress.display(data_iter)
@@ -669,25 +657,15 @@ class Trainer:
 
         accum_steps = len(chunked_batches)
 
-        amp_type = self.optim_conf.amp.amp_dtype
-        assert amp_type in ["bfloat16", "float16"], f"Invalid Amp type: {amp_type}"
-        if amp_type == "bfloat16":
-            amp_type = torch.bfloat16
-        else:
-            amp_type = torch.float16
-
         for i, chunked_batch in enumerate(chunked_batches):
             ddp_context = (
-                self.model.no_sync()
+                self.accelerator.no_sync(self.model)
                 if i < accum_steps - 1
                 else contextlib.nullcontext()
             )
 
             with ddp_context:
-                with torch.cuda.amp.autocast(
-                    enabled=self.optim_conf.amp.enabled,
-                    dtype=amp_type,
-                ):
+                with self.accelerator.autocast():
                     loss_dict = self._step(
                         chunked_batch, self.model, phase, loss_meters
                     )
@@ -696,13 +674,16 @@ class Trainer:
                 loss_key = f"Loss/{phase}_loss_objective"
                 batch_size = chunked_batch["images_a"].shape[0]
 
-                if not math.isfinite(loss.item()):
-                    error_msg = f"Loss is {loss.item()}, attempting to stop training"
-                    logging.error(error_msg)
-                    return
+                check_finite_loss(loss, phase=phase, step=self.steps[phase])
 
-                loss /= accum_steps
-                self.scaler.scale(loss).backward()
+                # Weight uneven chunks by their sample counts. Accelerator uses
+                # accumulation_steps=1, so this is the only loss normalization.
+                total_samples = sum(b["images_a"].shape[0] for b in chunked_batches)
+                loss = loss * (batch_size / total_samples)
+                logging.debug(
+                    "rank=%s phase=%s step=%s backward", self.rank, phase, self.steps[phase]
+                )
+                self.accelerator.backward(loss)
                 loss_meters[loss_key].update(loss.item(), batch_size)
 
     def _apply_batch_repetition(self, batch: Mapping) -> Mapping:
@@ -759,6 +740,9 @@ class Trainer:
         Returns:
             A dictionary containing the computed losses.
         """
+        logging.debug(
+            "rank=%s phase=%s step=%s forward", self.rank, phase, self.steps[phase]
+        )
         y_hat = model(
             images_a=batch["images_a"],
             images_b=batch["images_b"],
@@ -766,6 +750,9 @@ class Trainer:
             mask_b=batch["mask_b"],
             source=batch["source"],
             target=batch["target"],
+        )
+        logging.debug(
+            "rank=%s phase=%s step=%s loss", self.rank, phase, self.steps[phase]
         )
         loss_dict = self.loss(y_hat, batch)
 
@@ -867,8 +854,8 @@ def get_chunk_from_data(data: Any, chunk_id: int, num_chunks: int) -> Any:
     if isinstance(data, torch.Tensor) or is_sequence_of_primitives(data):
         # either a tensor or a list of primitive objects
         # assert len(data) % num_chunks == 0
-        start = (len(data) // num_chunks) * chunk_id
-        end = (len(data) // num_chunks) * (chunk_id + 1)
+        start = len(data) * chunk_id // num_chunks
+        end = len(data) * (chunk_id + 1) // num_chunks
         return data[start:end]
     elif isinstance(data, Mapping):
         return {

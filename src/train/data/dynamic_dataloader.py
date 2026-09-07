@@ -9,8 +9,9 @@ from torch.utils.data import (
     Sampler,
 )
 from abc import ABC
+from itertools import islice
 
-from .worker_fn import get_collate_fn, get_worker_init_fn
+from .worker_fn import get_collate_fn, get_worker_init_fn, get_rank, get_world_size
 
 
 class DynamicTorchDataset(ABC):
@@ -27,6 +28,9 @@ class DynamicTorchDataset(ABC):
         persistent_workers: bool = False,
         seed: int = 42,
         max_img_per_gpu: int = 48,
+        timeout: float = 120,
+        prefetch_factor: int = 1,
+        multiprocessing_context: str = "spawn",
     ) -> None:
         self.dataset_config = dataset
         self.common_config = common_config
@@ -48,6 +52,9 @@ class DynamicTorchDataset(ABC):
         self.persistent_workers = persistent_workers
         self.seed = seed
         self.max_img_per_gpu = max_img_per_gpu
+        self.timeout = timeout
+        self.prefetch_factor = prefetch_factor
+        self.multiprocessing_context = multiprocessing_context
 
         # Instantiate the dataset
         self.dataset = instantiate(
@@ -76,7 +83,8 @@ class DynamicTorchDataset(ABC):
 
         # Create samplers
         self.sampler = DynamicDistributedSampler(
-            self.dataset, seed=seed, shuffle=shuffle
+            self.dataset, seed=seed, shuffle=shuffle,
+            rank=get_rank(), num_replicas=get_world_size()
         )
         self.batch_sampler = DynamicBatchSampler(
             self.sampler,
@@ -86,31 +94,59 @@ class DynamicTorchDataset(ABC):
             max_img_per_gpu=max_img_per_gpu,
         )
 
-    def get_loader(self, epoch):
+    def get_loader(self, epoch, max_batches=None):
         print("Building dynamic dataloader with epoch:", epoch)
 
         # Set the epoch for the sampler
-        self.sampler.set_epoch(epoch)
+        self.batch_sampler.set_epoch(epoch)
         if hasattr(self.dataset, "epoch"):
             self.dataset.epoch = epoch
         if hasattr(self.dataset, "set_epoch"):
             self.dataset.set_epoch(epoch)
 
         # Create and return the dataloader
+        worker_options = {}
+        if self.num_workers > 0:
+            worker_options = dict(
+                timeout=self.timeout,
+                prefetch_factor=self.prefetch_factor,
+                multiprocessing_context=self.multiprocessing_context,
+            )
         return DataLoader(
             self.dataset,
             num_workers=self.num_workers,
             pin_memory=self.pin_memory,
-            batch_sampler=self.batch_sampler,
+            batch_sampler=(
+                self.batch_sampler
+                if max_batches is None
+                else LimitedBatchSampler(self.batch_sampler, max_batches)
+            ),
             collate_fn=self.collate_fn,
-            persistent_workers=self.persistent_workers,
+            persistent_workers=self.persistent_workers and self.num_workers > 0,
             worker_init_fn=get_worker_init_fn(
                 seed=self.seed,
                 num_workers=self.num_workers,
                 epoch=epoch,
                 worker_init_fn=self.worker_init_fn,
             ),
+            **worker_options,
         )
+
+
+class LimitedBatchSampler(Sampler):
+    """Stop scheduling work at the epoch limit, including worker prefetch."""
+
+    def __init__(self, sampler, max_batches):
+        if max_batches < 0:
+            raise ValueError("max_batches must be non-negative")
+        self.sampler = sampler
+        self.max_batches = max_batches
+
+    def __iter__(self):
+        return islice(self.sampler, self.max_batches)
+
+    def __len__(self):
+        return min(len(self.sampler), self.max_batches)
 
 
 class DynamicBatchSampler(Sampler):
@@ -143,6 +179,7 @@ class DynamicBatchSampler(Sampler):
         self.aspect_ratio_range = aspect_ratio_range
         self.image_num_range = image_num_range
         self.rng = random.Random()
+        self.seed = seed
 
         # Uniformly sample from the range of possible image numbers
         # For any image number, the weight is 1.0 (uniform sampling). You can set any different weights here.
@@ -168,7 +205,7 @@ class DynamicBatchSampler(Sampler):
         self.max_img_per_gpu = max_img_per_gpu
 
         # Set the epoch for the sampler
-        self.set_epoch(epoch + seed)
+        self.set_epoch(epoch)
 
     def set_epoch(self, epoch):
         """
@@ -179,7 +216,7 @@ class DynamicBatchSampler(Sampler):
         """
         self.sampler.set_epoch(epoch)
         self.epoch = epoch
-        self.rng.seed(epoch * 100)
+        self.rng.seed(self.seed + epoch * 100)
 
     def __iter__(self):
         """
@@ -189,12 +226,17 @@ class DynamicBatchSampler(Sampler):
             Iterator yielding batches of indices with associated parameters.
         """
         sampler_iterator = iter(self.sampler)
+        # A rank-local global RNG can give ranks different batch counts and
+        # strand the remaining ranks in DDP at the end of an epoch.
+        self.rng.seed(self.seed + self.epoch * 100)
 
         while True:
             try:
                 # Sample random image number and aspect ratio
                 random_image_num = int(
-                    np.random.choice(self.possible_nums, p=self.normalized_weights)
+                    self.rng.choices(
+                        self.possible_nums, weights=self.normalized_weights, k=1
+                    )[0]
                 )
                 random_aspect_ratio = round(
                     self.rng.uniform(

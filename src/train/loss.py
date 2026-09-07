@@ -30,13 +30,14 @@ class PerceptualLoss(nn.Module):
         weight_file = Path("./metric_checkpoint/imagenet-vgg-verydeep-19.mat")
         weight_file.parent.mkdir(exist_ok=True, parents=True)
 
-        if torch.distributed.get_rank() == 0:
+        if not torch.distributed.is_initialized() or torch.distributed.get_rank() == 0:
             # Download weights if needed
             if not weight_file.exists():
                 os.system(
                     f"wget https://www.vlfeat.org/matconvnet/models/imagenet-vgg-verydeep-19.mat -O {weight_file}"
                 )
-        torch.distributed.barrier()
+        if torch.distributed.is_initialized():
+            torch.distributed.barrier()
 
         # Load MatConvNet weights
         vgg_data = scipy.io.loadmat(weight_file)
@@ -158,6 +159,7 @@ class ImageLoss(nn.Module):
         lperception: float = 0.0,
         l_recon: float = 1.0,
         l_trans: float = 1.0,
+        device: str = "cuda",
     ):
         super().__init__()
         self.l1_weight = l1_weight
@@ -170,14 +172,14 @@ class ImageLoss(nn.Module):
         if lpips_weight > 0.0:
             import lpips
 
-            self.lpips = lpips.LPIPS(net=lpips_net).eval().cuda()
+            self.lpips = lpips.LPIPS(net=lpips_net).eval().to(device)
             for p in self.lpips.parameters():
                 p.requires_grad_(False)
         else:
             self.lpips = None
 
         if lperception > 0.0:
-            self.perceptual = PerceptualLoss().eval().cuda()
+            self.perceptual = PerceptualLoss().eval().to(device)
             for p in self.perceptual.parameters():
                 p.requires_grad_(False)
         else:
