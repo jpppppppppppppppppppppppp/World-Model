@@ -25,3 +25,4 @@ debug*
 .python-version
 *.slurm
 tmp/
+test*/

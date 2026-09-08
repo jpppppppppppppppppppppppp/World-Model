@@ -8,6 +8,7 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
+import cv2
 import numpy as np
 import torch
 from PIL import Image, ImageDraw
@@ -69,6 +70,7 @@ def save_visualizations(
     patch_size,
     names,
     same_trajectory,
+    aligned=None,
 ):
     """Save labeled timelines, target-frame animations, and native-resolution PNGs."""
 
@@ -103,6 +105,11 @@ def save_visualizations(
     ]
     if not same_trajectory:
         rows = rows[:-2]  # Recipient futures are not transfer ground truth.
+    if aligned is not None:
+        rows[4:4] = [
+            ("A aligned context (B motion)", aligned["a"], 0),
+            ("B aligned context (A motion)", aligned["b"], 0),
+        ]
     cell, label, top = 164, 300, 64
     canvas = Image.new(
         "RGB", (label + cell * len(indices), top + cell * len(rows)), "#20242a"
@@ -124,10 +131,10 @@ def save_visualizations(
         draw.text((8, y + 65), title, fill="white")
         for t in range(len(indices)):
             x = label + t * cell
-            if t >= start:
+            if start <= t < start + len(frames):
                 canvas.paste(tile(frames[t - start]), (x, y))
             else:
-                draw.text((x + 35, y + 70), "context above", fill="#a0a0a0")
+                draw.text((x + 35, y + 70), "--", fill="#a0a0a0")
     x = label + source * cell - 2
     draw.line((x, 28, x, canvas.height), fill="#ffcc44", width=3)
     canvas.save(out_dir / "comparison.png")
@@ -154,15 +161,46 @@ def save_visualizations(
             draw.text((x + 8, y + 4), title, fill="white")
             panel.paste(tile(frame), (x + 30, y + 24))
         animation.append(panel)
-    animation[0].save(
-        out_dir / "transfer.gif",
-        save_all=True,
-        append_images=animation[1:],
-        duration=600,
-        loop=0,
+    # Retain the original 600 ms per panel using the existing OpenCV dependency.
+    video_path = out_dir / "transfer.mp4"
+    writer = cv2.VideoWriter(
+        str(video_path),
+        cv2.VideoWriter_fourcc(*"mp4v"),
+        5 / 3,
+        animation[0].size,
     )
+    if not writer.isOpened():
+        raise RuntimeError(f"Could not open MP4 video writer: {video_path}")
+    try:
+        for panel in animation:
+            writer.write(cv2.cvtColor(np.array(panel), cv2.COLOR_RGB2BGR))
+    finally:
+        writer.release()
 
+    if aligned is not None:
+        alignment_panel = Image.new("RGB", (4 * 220, source * 200), "#20242a")
+        draw = ImageDraw.Draw(alignment_panel)
+        for t in range(source):
+            for i, (name, frame) in enumerate(
+                [
+                    ("A original", a[t]),
+                    ("A aligned to B", aligned["a"][t]),
+                    ("B original", b[t]),
+                    ("B aligned to A", aligned["b"][t]),
+                ]
+            ):
+                draw.text(
+                    (i * 220 + 8, t * 200 + 8),
+                    f"{name} | frame {indices[t]:02d}",
+                    fill="white",
+                )
+                alignment_panel.paste(tile(frame), (i * 220 + 30, t * 200 + 32))
+        alignment_panel.save(out_dir / "alignment.png")
     sequences = {"input_a": (a, 0), "input_b": (b, 0)}
+    if aligned is not None:
+        sequences.update(
+            {f"aligned_context_{name}": (frames, 0) for name, frames in aligned.items()}
+        )
     sequences.update({name: (frames, source) for name, frames in predictions.items()})
     for name, (frames, start) in sequences.items():
         folder = out_dir / name
@@ -207,6 +245,19 @@ def main():
         type=float,
         default=0.0,
         help="Hidden patch fraction; default: fully visible",
+    )
+    parser.add_argument(
+        "--align-context",
+        "--align-first-frame",
+        dest="align_context",
+        action="store_true",
+        help="Approximately align all source context frames to corresponding donor positions",
+    )
+    parser.add_argument(
+        "--object-map",
+        type=int,
+        nargs="+",
+        help="B object index for each A object (default: matching indices)",
     )
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--out", default="test_multi")
@@ -258,6 +309,47 @@ def main():
             f"source must be between 1 and {len(indices) - 1} for the selected frames"
         )
 
+    aligned, alignment_report = None, None
+    if args.object_map is not None and not args.align_context:
+        parser.error("--object-map requires --align-context")
+    if args.align_context:
+        from src.utils.frame_alignment import align_first_frame
+
+        count = len(meta_a["objects"])
+        mapping = args.object_map if args.object_map is not None else list(range(count))
+        if len(meta_b["objects"]) != count or sorted(mapping) != list(range(count)):
+            parser.error(
+                "Alignment requires equal object counts and --object-map to be a permutation of B indices"
+            )
+        inverse = np.argsort(mapping).tolist()
+        aligned_lists = {"a": [], "b": []}
+        alignment_report = {
+            "method": "Approximate visible-color segmentation and subpixel translation; no occlusion recovery; off-frame pixels are clipped",
+            "context_frame_indices": indices[: args.source],
+            "a_to_b": [],
+            "b_to_a": [],
+        }
+        for t, frame_index in enumerate(indices[: args.source]):
+            try:
+                aligned_a, info_a = align_first_frame(
+                    a[t], meta_a, meta_b, frame_index, mapping
+                )
+                aligned_b, info_b = align_first_frame(
+                    b[t], meta_b, meta_a, frame_index, inverse
+                )
+            except ValueError as exc:
+                parser.error(f"Alignment failed at frame {frame_index}: {exc}")
+            aligned_lists["a"].append(aligned_a)
+            aligned_lists["b"].append(aligned_b)
+            alignment_report["a_to_b"].append(
+                {"frame_index": frame_index, "objects": info_a}
+            )
+            alignment_report["b_to_a"].append(
+                {"frame_index": frame_index, "objects": info_b}
+            )
+        aligned = {name: torch.stack(frames) for name, frames in aligned_lists.items()}
+        print(alignment_report["method"])
+
     cfg = load_config(config_dir=str(config_path.parent), config_name=config_path.name)
     if tuple(a.shape[-2:]) != (cfg.image_size, cfg.image_size):
         parser.error(f"Frame size must match model image_size={cfg.image_size}")
@@ -295,10 +387,38 @@ def main():
             mask_a=mask_a.unsqueeze(0).to(device),
             mask_b=mask_b.unsqueeze(0).to(device),
         )
+        if aligned is not None:
+            # Keep donor action extraction on the ORIGINAL video. Replacing its
+            # context frames would alter the extracted motion.
+            for recipient, donor, donor_mask, recipient_mask, key in [
+                (aligned["a"], b, mask_b, mask_a, "pred_a_act_b"),
+                (aligned["b"], a, mask_a, mask_b, "pred_b_act_a"),
+            ]:
+                donor_tokens, loc = model.encoder.process_image(
+                    donor.unsqueeze(0).to(device)
+                )
+                donor_tokens = donor_tokens.reshape(
+                    1, len(indices), -1, model.embed_dim
+                )
+                encoded = model.encoder.process_mask(
+                    donor_tokens, donor_mask.unsqueeze(0).to(device)
+                )
+                actions, _, _ = model.encoder.process_token(encoded, loc)
+                context, context_loc = model.encoder.process_image(
+                    recipient.unsqueeze(0).to(device)
+                )
+                context = context.reshape(1, args.source, -1, model.embed_dim)
+                context = model.decoder.process_mask(
+                    context, recipient_mask.unsqueeze(0).to(device)
+                )
+                result[key] = model.decoder.process_token_with_action(
+                    context, context_loc, actions[:, args.source :]
+                )
+    transfer_metrics_available = same_trajectory and aligned is None
     predictions = {key: value[0].cpu().clamp(0, 1) for key, value in result.items()}
     metrics = {}
     for key, pred in predictions.items():
-        if not same_trajectory and key in ("pred_a_act_b", "pred_b_act_a"):
+        if not transfer_metrics_available and key in ("pred_a_act_b", "pred_b_act_a"):
             continue  # Different motions have no paired transfer ground truth.
         gt = (a if key.startswith("pred_a_") else b)[args.source :]
         error = pred - gt
@@ -319,17 +439,19 @@ def main():
         mask_b,
         cfg.patch_size,
         (f"{traj_a.name}/{args.variant_a}", f"{traj_b.name}/{args.variant_b}"),
-        same_trajectory,
+        transfer_metrics_available,
+        aligned,
     )
     report = {
         "trajectory_a": str(traj_a),
         "trajectory_b": str(traj_b),
         "same_trajectory": same_trajectory,
-        "transfer_metrics_available": same_trajectory,
+        "alignment": alignment_report,
+        "transfer_metrics_available": transfer_metrics_available,
         "transfer_metrics_note": (
             "Compared with recipient future"
-            if same_trajectory
-            else "Omitted: different trajectories have no paired transfer ground truth"
+            if transfer_metrics_available
+            else "Omitted: different trajectories or modified context have no paired transfer ground truth"
         ),
         "checkpoint": str(ckpt_path),
         "config": str(config_path),
@@ -352,7 +474,7 @@ def main():
     )
     print(json.dumps(metrics, indent=2))
     print(
-        f"Saved comparison.png, transfer.gif, metrics.json and frame PNGs to {out_dir}"
+        f"Saved comparison.png, transfer.mp4, metrics.json and frame PNGs to {out_dir}"
     )
 
 
