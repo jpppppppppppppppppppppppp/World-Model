@@ -24,8 +24,35 @@ uv sync --extra all        # + training
 
 **Build dataset:**
 
+The generator supports nine parametric motion families, geometric shapes, SVG
+assets/text, and static image backgrounds. Settings stay in `configs/config.yaml`;
+new data goes to `dataset_rich/` and `dataset_multi_rich/`. SVG shapes now use
+[Tabler Filled assets](assets/tabler_filled/README.md): 1,054 original icons with
+843 train / 211 held-out test assets, independently sampled foreground colors,
+and per-object asset IDs and semantic categories. See the asset guide for
+configuration, provenance and previews. Existing datasets are preserved by default.
+
+Text shapes use [564 outlined character SVGs](assets/characters_diverse/README.md): all
+94 visible ASCII characters in six distinct designs, including handwritten,
+pixel, Gothic and sketched lettering. These render
+without installed fonts and retain character/font labels in object metadata.
+
+Backgrounds use a [multi-source image pool](assets/backgrounds/README.md) from
+Wikimedia Commons, Poly Haven environments and ambientCG color textures. Original
+source assets are split between train and test, with all views of one panorama
+kept together. The default mixture is 80% images, 10% procedural patterns and
+10% solid colors. Cropping, flipping, brightness, contrast, saturation and blur
+are sampled once per video; paired variants keep their exact shared motion.
+The downloaded assets and their source/license records live in `assets/backgrounds/`.
+
 ```bash
 python scripts/build_dataset.py
+```
+
+Inspect the updated backgrounds with:
+
+```bash
+python scripts/preview_synthetic.py --image-backgrounds --split test --output-dir tmp/background_preview
 ```
 
 **Visualize samples:**
@@ -33,6 +60,19 @@ python scripts/build_dataset.py
 ```bash
 python scripts/visualize.py [num_videos] [seed]
 ```
+
+**Probe frozen action tokens (single GPU, independent videos):**
+
+```bash
+uv run --no-sync python scripts/linear_probe.py
+```
+
+Settings live in the `probe` section of `configs/config.yaml`. This trains Linear,
+one-hidden-layer MLP and two-hidden-layer MLP motion/appearance readouts on
+independent videos from `probe.dataset_dir`, including multi-object scenes. All readouts
+use exactly `probe.training.steps` AdamW updates and evaluate the last step on
+disjoint test videos; validation only logs loss. The encoder stays frozen.
+See [the probe protocol](docs/action_probe.md) for labels, baselines and outputs.
 
 **Check model parameters:**
 

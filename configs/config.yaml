@@ -7,31 +7,73 @@ exp_name: exp001
 num_workers: 8
 stall_timeout_seconds: 300
 accum_steps: 1
-max_img_per_gpu: 512
+max_img_per_gpu: 96
 val_epoch_freq: 1
 max_epochs: 100
 limit_train_batches: 1000
 limit_val_batches: 100
-logging_dir: "logs_explicit_transfer"
+logging_dir: "logs_explicit_transfer_with_rich_data"
 
-image_size: 64
-patch_size: 8
+image_size: 256
+patch_size: 16
 
 data_generation:
   workers: ${num_workers}
   num_frames: 17
-  output_dir: dataset
-  multi_output_dir: dataset_multi
+  output_dir: dataset_rich
+  multi_output_dir: dataset_multi_rich
+  overwrite: false  # Existing datasets are never replaced by default
   object_area_range: [6, 18]  # [min, max] object area in patch units
-  margin: 8
+  # Pixel-space motion parameters scaled from 64x64 to 256x256 (4x).
+  margin: 32
 
-  g: 1.0
-  vx_range: [-3.5, 3.5]
-  start_x_range: [12.0, 52.0]
-  start_y_range: [12.0, 48.0]  # vy computed from y0 in generator
+  g: 4.0  # pixels / frame^2
+  vx_range: [-14.0, 14.0]  # pixels / frame
+  start_x_range: [48.0, 208.0]
+  start_y_range: [48.0, 192.0]  # vy computed from y0 in generator
 
-  shape_types: ["circle", "square", "triangle"]
-  num_objects_probs: {1: 0.2, 2: 0.3, 3: 0.4, 4: 0.1}  # probability per count
+  trajectories:
+    weights: {parabola: 2, linear: 1, circle: 1, ellipse: 1, sine: 1, lissajous: 1, bezier: 1, spiral: 1, bounce: 1}
+    span_fraction_range: [0.5, 0.9]  # fraction of center bounds, isotropic scaling
+    time_exponent_range: [0.8, 1.4]  # non-parabolic time reparameterization
+
+  shape_types: [circle, square, triangle, pentagon, hexagon, star, cross, heart, crescent, svg, text]
+  appearance:
+    shape_weights: {circle: 1, square: 1, triangle: 1, pentagon: 1, hexagon: 1, star: 1, cross: 1, heart: 1, crescent: 1, svg: 3, text: 2}
+    max_extent_fraction: 0.7  # cap the sprite bounding box; actual alpha area is saved
+    include_builtin_svg: false
+    svg_catalog: assets/tabler_filled/manifest.json  # fixed train/test SVG vocabulary
+    svg_dirs: []  # additional directories, recursively scanned for self-contained SVGs
+    svg_color_mode: tint  # independently sampled foreground color for each icon
+    text_catalog: assets/characters_diverse/manifest.json  # outlined glyphs; no system font dependency
+    text_font_sources: assets/font_sources/google_diverse.json  # pinned source fonts for SVG export
+    text_charsets: [ascii_uppercase, ascii_lowercase, digits, punctuation]  # 94 visible ASCII characters
+    texts: []  # optional extra characters; regenerate the character catalog after adding
+    font_families: [Anton, Caveat, Press Start 2P, Lobster, UnifrakturMaguntia, Fredericka the Great]
+    font_weights: [normal]  # six distinct designs; use each font's native weight
+    text_angle_range: [-25, 25]
+  backgrounds:
+    weights: {solid: 1, procedural: 1, image: 8}
+    image_catalog: assets/backgrounds/manifest.json  # multiple sources, held-out original backgrounds
+    image_dirs: []  # optional additional local images (shared across train/test)
+    crop_scale_range: [0.65, 1.0]  # side length relative to the source image's shorter side
+    horizontal_flip: true
+    brightness_range: [0.8, 1.1]
+    contrast_range: [0.75, 1.05]
+    saturation_range: [0.7, 1.2]
+    blur_radius_range: [0.0, 1.0]
+    download:
+      workers: 4
+      commons_categories: [forest, mountain, coast, street]
+      commons_per_category: 15
+      polyhaven_per_category: 10  # 6 environment categories, 2 views per panorama
+      polyhaven_exclude_categories: [pure skies]  # retain ground/building structure
+      ambientcg_per_category: 10  # 6 material categories
+      # Two unavailable color maps, two nearly uniform albedos.
+      exclude_source_ids: [ambientcg/WoodFloor044, ambientcg/Concrete002, ambientcg/Metal051A, ambientcg/Ground061]
+      max_image_size: 768
+      panorama_view_size: 512
+  num_objects_probs: {1: 0.1, 2: 0.3, 3: 0.4, 4: 0.2}  # probability per count
 
   color_distance_threshold: 0.35
 
@@ -118,12 +160,12 @@ model:
     image_size: ${image_size}
     patch_size: ${patch_size}
     in_channels: 3
-    depth: 4
+    depth: 6
     heads: 12
     mlp_ratio: 4.0
-    frame_depth: 2
+    frame_depth: 1
     global_depth: 1
-    aa_order: ["frame", "global", "frame"]
+    aa_order: ["frame", "global"]
 
   decoder:
     image_size: ${image_size}
@@ -132,8 +174,8 @@ model:
     heads: 12
     mlp_ratio: 4.0
     frame_depth: 1
-    global_depth: 2
-    aa_order: ["global", "frame", "global"]
+    global_depth: 1
+    aa_order: ["global", "frame"]
     use_dpt: False
     use_scratch: False
     intermediate_layer_idx: [0, 2, 4, 5]
